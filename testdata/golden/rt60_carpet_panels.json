@@ -1,0 +1,24 @@
+{
+  "scenario": "carpet+6 panels",
+  "note": "Thin carpet on the floor and 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). The window is still bare glass.",
+  "catalogVersion": "v1",
+  "eyringRT60": [
+    1.473952,
+    0.91567,
+    0.623691,
+    0.544196,
+    0.439131,
+    0.389506
+  ],
+  "sabineRT60": [
+    1.511397,
+    0.953305,
+    0.661561,
+    0.582174,
+    0.477311,
+    0.427819
+  ],
+  "eyringRTMid": 0.535673,
+  "sabineRTMid": 0.573682,
+  "tolerancePct": 5.0
+}

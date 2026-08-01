@@ -8,8 +8,8 @@ is not `DONE`.
 
 | id | title | state | commit | note |
 |----|-------|-------|--------|------|
-| B0 | Scaffold, harness, fixtures, repo hygiene | DOING | — | in progress |
-| B1 | Geometry and material catalog | TODO | — | |
+| B0 | Scaffold, harness, fixtures, repo hygiene | DONE | 6d91772 | harness + reporter tested; ADRs 0001–0007; CI green |
+| B1 | Geometry and material catalog | DONE | b9811d5 | goldens PASS (max dev 0.008%); ADR 0008 aperture kind |
 | B2 | Statistical core (Sabine + Eyring) | TODO | — | critical |
 | B3 | Multi-scenario comparator | TODO | — | |
 | B4 | Modal core | TODO | — | critical |

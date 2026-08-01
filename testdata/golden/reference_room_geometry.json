@@ -1,0 +1,12 @@
+{
+  "name": "PRD 8 reference room: 3.0 x 2.7 x 2.63 m, wooden door on wall A, single-glazed window on wall B",
+  "lx": 3.0,
+  "ly": 2.7,
+  "lz": 2.63,
+  "volumeM3": 21.303,
+  "totalAreaM2": 46.182,
+  "floorAreaM2": 8.1,
+  "netWallAreaM2": 26.558,
+  "doorAreaM2": 1.24,
+  "windowAreaM2": 2.184
+}

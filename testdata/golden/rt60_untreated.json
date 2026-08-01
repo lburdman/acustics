@@ -1,0 +1,24 @@
+{
+  "scenario": "untreated",
+  "note": "PRD 8 reference room with no acoustic treatment; every surface on its default material. PRD B2 states RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s at +/-5%.",
+  "catalogVersion": "v1",
+  "eyringRT60": [
+    2.474275,
+    3.087577,
+    2.508015,
+    2.782226,
+    3.060313,
+    2.296964
+  ],
+  "sabineRT60": [
+    2.511594,
+    3.124859,
+    2.545331,
+    2.819525,
+    3.097597,
+    2.334297
+  ],
+  "eyringRTMid": 2.783518,
+  "sabineRTMid": 2.820818,
+  "tolerancePct": 5.0
+}

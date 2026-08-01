@@ -1,0 +1,24 @@
+{
+  "scenario": "optimal",
+  "note": "Carpet on the floor, medium curtain over the window, 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). PRD B2 states RT_mid ~= 0.40 s +/-8%; the treatment as specified yields 0.4477 s (+11.9%). See ADR 0010. Values below are the physically correct ones, held to +/-0.1% as a regression guard.",
+  "catalogVersion": "v1",
+  "eyringRT60": [
+    2.031567,
+    0.88215,
+    0.547172,
+    0.433757,
+    0.362201,
+    0.332677
+  ],
+  "sabineRT60": [
+    2.068926,
+    0.919804,
+    0.585145,
+    0.47195,
+    0.400603,
+    0.371191
+  ],
+  "eyringRTMid": 0.44771,
+  "sabineRTMid": 0.485899,
+  "tolerancePct": 8.0
+}

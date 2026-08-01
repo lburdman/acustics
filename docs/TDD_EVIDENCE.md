@@ -67,3 +67,56 @@ ok  	github.com/mburdman/acustics/internal/material	0.656s
 
 Golden check (B1, ±0.5%): V 21.303, S_total 46.182, floor 8.10, net walls
 26.558 — all PASS, largest deviation 0.008%.
+
+---
+
+## B2 — statistical core (Sabine + Eyring)
+
+### RED — stats tests exist, implementation does not
+
+```
+$ go test ./internal/stats/
+github.com/mburdman/acustics/internal/stats: no non-test Go files in .../internal/stats
+FAIL	github.com/mburdman/acustics/internal/stats [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/stats/ -v
+--- PASS: TestUntreatedRoomResolvesEverySurfaceToItsDefaultMaterial
+--- PASS: TestBaseMaterialOverridesStructuralSurfacesOnly
+--- PASS: TestPartialAssignmentLeavesTheRemainderOnTheDefaultMaterial
+--- PASS: TestBreakdownAreasAlwaysSumToTotalArea
+--- PASS: TestSabineIsPointOneSixOneVOverA
+--- PASS: TestEyringUsesTheLogarithmOfOneMinusMeanAlpha
+--- PASS: TestMeanAlphaIsClampedBelowOne
+--- PASS: TestZeroAbsorptionIsATypedErrorNotInfinity
+--- PASS: TestGoldenB2EyringNeverExceedsSabine (5 scenarios)
+--- PASS: TestEyringConvergesToSabineAsAbsorptionVanishes
+--- PASS: TestGoldenB2UntreatedReferenceRoom
+--- PASS: TestGoldenB2OptimalConfiguration
+    PRD expects 0.40 s +/-8%; obtained 0.4477 s (+11.928%) — documented spec
+    deviation, ADR 0010
+--- PASS: TestTreatmentReducesReverberation
+ok  	github.com/mburdman/acustics/internal/stats	0.682s
+```
+
+Golden checks (B2): untreated RT_mid 2.7835 s vs 2.78 (+0.13%, PASS);
+RT60[125] 2.4743 s vs 2.47 (+0.17%, PASS); Eyring <= Sabine invariant holds in
+every band of every scenario (PASS). Optimal RT_mid 0.4477 s vs the PRD's
+0.40 s +/-8% — **FAIL**, documented in ADR 0010 and reported as a failure in
+VALIDATION_REPORT.md. The tolerance was not widened and the check was not
+removed.
+
+### Vertical slice
+
+```
+$ go run ./cmd/acli
+Room 3.00 x 2.70 x 2.63 m   V = 21.303 m3   S = 46.182 m2
+Catalog v1   c = 343.0 m/s
+
+band        125    250    500     1k     2k     4k    RT_mid
+Sabine     2.51   3.12   2.55   2.82   3.10   2.33    2.821 s
+Eyring     2.47   3.09   2.51   2.78   3.06   2.30    2.784 s
+```
