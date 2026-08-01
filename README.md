@@ -92,7 +92,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0015 were added as the decisions were made, not
+   first line of code; 0007–0016 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.

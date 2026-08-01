@@ -189,6 +189,53 @@ func TestAnalyzeRejectsNonPositiveFMax(t *testing.T) {
 		http.StatusBadRequest, "INVALID_FMAX")
 }
 
+// An unbounded fMaxHz is a memory-exhaustion vector: the handler keeps
+// enumerating and allocating long after the client has gone. The edge check is
+// the cheap first layer — 20 kHz is the top of human hearing, so nothing above
+// it is a meaningful acoustic request.
+func TestAnalyzeRejectsAnFMaxAboveTheAudibleRange(t *testing.T) {
+	assertError(t, post(t, "/api/analyze",
+		`{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}, "fMaxHz": 20001}`),
+		http.StatusBadRequest, "INVALID_FMAX")
+
+	// Exactly at the ceiling the edge check passes it through, and the request
+	// then fails on the mode limit instead — never on INVALID_FMAX, and never
+	// with an enumeration that runs to completion.
+	got := decode[api.ErrorBody](t, post(t, "/api/analyze",
+		`{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}, "fMaxHz": 20000}`))
+	if got.Code == "INVALID_FMAX" {
+		t.Errorf("fMaxHz = 20000 was rejected at the edge; the ceiling is inclusive")
+	}
+}
+
+// The ceiling alone does not bound the work — mode count grows with the room's
+// volume too — so a request under it that still enumerates too much must come
+// back as a 422, not as a 500 and not as an exhausted process.
+func TestAnalyzeRejectsAnEnumerationOverTheModeLimit(t *testing.T) {
+	assertError(t, post(t, "/api/analyze",
+		`{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}, "fMaxHz": 2000}`),
+		http.StatusUnprocessableEntity, "ANALYSIS_TOO_LARGE")
+}
+
+// A wall entirely consumed by its window is legal geometry, but treating what is
+// left of it is not a silent no-op.
+func TestAnalyzeRejectsAnAssignmentToAZeroAreaSurface(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"kind": "WINDOW", "widthM": 2.7, "heightM": 2.63, "onWall": "WALL_B"}],
+	  "assignments": [{"surface": "WALL_B", "materialId": "foam_50"}]
+	}`), http.StatusUnprocessableEntity, "INVALID_ASSIGNMENT")
+}
+
+// An aperture that fits its wall by area but not by shape is the same client
+// mistake as one that overruns it outright, so it keeps that code and status.
+func TestAnalyzeRejectsAnApertureWiderThanItsWall(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"kind": "WINDOW", "widthM": 5.0, "heightM": 0.5, "onWall": "WALL_B"}]
+	}`), http.StatusBadRequest, "APERTURE_EXCEEDS_WALL")
+}
+
 func TestAnalyzeRejectsMalformedJSON(t *testing.T) {
 	assertError(t, post(t, "/api/analyze", `{"room": `),
 		http.StatusBadRequest, "MALFORMED_JSON")

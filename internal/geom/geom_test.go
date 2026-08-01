@@ -172,6 +172,78 @@ func TestApertureOverflowIsCheckedPerWallNotGlobally(t *testing.T) {
 	}
 }
 
+// Area is not fit. A 5.0 x 0.5 m window is 2.5 m2 and passes the wall's 7.101 m2
+// area check outright, yet it is nearly twice as wide as the 2.7 m wall it was
+// placed on, so each dimension has to be checked as well.
+func TestApertureMustFitTheWallsDimensions(t *testing.T) {
+	cases := []struct {
+		name      string
+		aperture  geom.Aperture
+		dimension string // "" means the aperture is expected to be accepted
+		limit     float64
+	}{
+		{
+			name:      "too wide for wall B, but well inside its area",
+			aperture:  geom.Aperture{Kind: geom.WindowKind, WidthM: 5.0, HeightM: 0.5, OnWall: geom.WallB},
+			dimension: "widthM",
+			limit:     2.7,
+		},
+		{
+			name:      "too wide for wall A, but well inside its area",
+			aperture:  geom.Aperture{Kind: geom.WindowKind, WidthM: 4.0, HeightM: 0.5, OnWall: geom.WallA},
+			dimension: "widthM",
+			limit:     3.0,
+		},
+		{
+			name:      "taller than the room, but well inside the wall's area",
+			aperture:  geom.Aperture{Kind: geom.DoorKind, WidthM: 0.8, HeightM: 3.0, OnWall: geom.WallA},
+			dimension: "heightM",
+			limit:     2.63,
+		},
+		{
+			name:     "fills wall B exactly",
+			aperture: geom.Aperture{Kind: geom.WindowKind, WidthM: 2.7, HeightM: 2.63, OnWall: geom.WallB},
+		},
+		{
+			name:     "the reference room's window",
+			aperture: geom.Aperture{Kind: geom.WindowKind, WidthM: 1.82, HeightM: 1.2, OnWall: geom.WallB},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := geom.New(referenceRoom(), []geom.Aperture{c.aperture})
+			if c.dimension == "" {
+				if err != nil {
+					t.Fatalf("aperture %+v must be accepted, got %v", c.aperture, err)
+				}
+				return
+			}
+			var fe *geom.ApertureFitError
+			if !errors.As(err, &fe) {
+				t.Fatalf("got %T (%v), want *geom.ApertureFitError", err, err)
+			}
+			if fe.Dimension != c.dimension {
+				t.Errorf("error names dimension %q, want %q", fe.Dimension, c.dimension)
+			}
+			if math.Abs(fe.LimitM-c.limit) > 1e-9 {
+				t.Errorf("error reports a limit of %v m, want %v m", fe.LimitM, c.limit)
+			}
+			if fe.Wall != c.aperture.OnWall {
+				t.Errorf("error names wall %s, want %s", fe.Wall, c.aperture.OnWall)
+			}
+		})
+	}
+}
+
+// The B1 goldens all rest on this fixture, so the new dimension check must not
+// touch it: the door is 0.62 x 2.0 on a 3.0 m wall and the window 1.82 x 1.2 on
+// a 2.7 m one, both inside the room's 2.63 m height.
+func TestTheReferenceRoomsAperturesStillFit(t *testing.T) {
+	if _, err := geom.New(referenceRoom(), referenceApertures()); err != nil {
+		t.Fatalf("the PRD reference room is no longer constructible: %v", err)
+	}
+}
+
 func TestApertureRejectsNonPositiveSize(t *testing.T) {
 	for _, bad := range []geom.Aperture{
 		{Kind: geom.DoorKind, WidthM: 0, HeightM: 2, OnWall: geom.WallA},

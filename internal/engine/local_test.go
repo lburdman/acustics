@@ -136,7 +136,7 @@ func TestAnalyzeAcceptsACatalogOverride(t *testing.T) {
 
 func TestAnalyzeRejectsAMalformedCatalogOverride(t *testing.T) {
 	req := refRequest()
-	req.CatalogRaw = []byte(`{"materials":[{"id":"x","name":"x","alpha":[9,9,9,9,9,9]}]}`)
+	req.CatalogRaw = []byte(`{"version":"site","materials":[{"id":"x","name":"x","alpha":[9,9,9,9,9,9]}]}`)
 	if _, err := engine.NewLocal().Analyze(context.Background(), req); err == nil {
 		t.Fatal("an out-of-range alpha was accepted")
 	}

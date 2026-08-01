@@ -132,6 +132,19 @@ func (r Room) WallGrossArea(id SurfaceID) (float64, error) {
 	return 0, &SurfaceError{ID: id, Reason: "not a wall"}
 }
 
+// wallWidth returns the horizontal span of one wall, the same dispatch
+// [Room.WallGrossArea] makes: walls A and C span Lx, walls B and D span Ly.
+// Every wall is Lz high, so the height limit needs no dispatch at all.
+func (r Room) wallWidth(id SurfaceID) (float64, error) {
+	switch id {
+	case WallA, WallC:
+		return r.Lx, nil
+	case WallB, WallD:
+		return r.Ly, nil
+	}
+	return 0, &SurfaceError{ID: id, Reason: "not a wall"}
+}
+
 // DefaultSpeedOfSound is the PRD's nominal speed of sound in m/s. It is used
 // whenever no temperature is supplied, and the modal goldens are stated at
 // exactly this value.
@@ -197,7 +210,8 @@ type Geometry struct {
 // Apertures are subtracted from the specific wall named by OnWall, and the
 // per-wall sum is what is checked against that wall's gross area — a room can
 // hold more aperture area than any single wall could, as long as no individual
-// wall is over-subscribed.
+// wall is over-subscribed. Each aperture must also fit its wall's width and the
+// room's height; area alone would admit openings no wall could contain.
 func New(room Room, apertures []Aperture) (Geometry, error) {
 	if err := room.Validate(); err != nil {
 		return Geometry{}, err
@@ -247,6 +261,32 @@ func New(room Room, apertures []Aperture) (Geometry, error) {
 		if cut > gross {
 			return Geometry{}, &ApertureOverflowError{
 				Wall: wall, ApertureAreaM2: cut, WallAreaM2: gross,
+			}
+		}
+	}
+
+	// Area is necessary but not sufficient: a 5.0 m x 0.5 m window is 2.5 m2,
+	// comfortably inside a 2.7 m wide wall's 7.101 m2, and still cannot be cut
+	// into a wall it is nearly twice as wide as. Each aperture must therefore
+	// also fit the wall's two dimensions.
+	//
+	// This runs after the per-wall totals so that an aperture oversized in every
+	// sense keeps reporting as the overflow it has always reported as; what is
+	// left for this loop is exactly the case the area check cannot see.
+	for i, ap := range apertures {
+		width, err := room.wallWidth(ap.OnWall)
+		if err != nil {
+			return Geometry{}, err
+		}
+		for _, d := range []struct {
+			name  string
+			v     float64
+			limit float64
+		}{{"widthM", ap.WidthM, width}, {"heightM", ap.HeightM, room.Lz}} {
+			if d.v > d.limit {
+				return Geometry{}, &ApertureFitError{
+					Index: i, Wall: ap.OnWall, Dimension: d.name, ValueM: d.v, LimitM: d.limit,
+				}
 			}
 		}
 	}

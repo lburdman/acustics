@@ -261,6 +261,38 @@ func TestLoadJSONOverridesAndAddsMaterials(t *testing.T) {
 	}
 }
 
+// An override that omits its version would silently inherit the seed's, and the
+// result would then be stamped v2 while being unreproducible from v2 — the exact
+// failure the pinned version exists to prevent (ADR 0004).
+func TestLoadJSONRequiresAnOverrideToDeclareItsVersion(t *testing.T) {
+	const material0 = `{"id":"carpet_thin","name":"Measured","alpha":[0.5,0.5,0.5,0.5,0.5,0.5]}`
+
+	if _, err := material.LoadJSON(strings.NewReader(`{"materials":[` + material0 + `]}`)); err == nil {
+		t.Fatal("an override with no version was accepted")
+	}
+	if _, err := material.LoadJSON(strings.NewReader(`{"version":"","materials":[` + material0 + `]}`)); err == nil {
+		t.Fatal("an override with an empty version was accepted")
+	}
+
+	c, err := material.LoadJSON(strings.NewReader(`{"version":"site-a","materials":[` + material0 + `]}`))
+	if err != nil {
+		t.Fatalf("an override that declares its version must be accepted: %v", err)
+	}
+	if got := c.Version(); got != "site-a" {
+		t.Errorf("Version() = %q, want %q: the override's version must replace the seed's", got, "site-a")
+	}
+}
+
+// Version guards its nil receiver like Get, All and IDs do. Without it
+// stats.Compute and compare.Compare panic on a nil catalog, and the calculation
+// path never panics (PRD 2.2).
+func TestVersionOnANilSetIsEmpty(t *testing.T) {
+	var s *material.Set
+	if got := s.Version(); got != "" {
+		t.Fatalf("(*Set)(nil).Version() = %q, want the empty string", got)
+	}
+}
+
 func TestLoadJSONDoesNotMutateThePinnedSeed(t *testing.T) {
 	const doc = `{"version":"x","materials":[
 	  {"id":"carpet_thin","name":"changed","alpha":[0.9,0.9,0.9,0.9,0.9,0.9]}]}`
@@ -274,14 +306,17 @@ func TestLoadJSONDoesNotMutateThePinnedSeed(t *testing.T) {
 }
 
 func TestLoadJSONRejectsInvalidDocuments(t *testing.T) {
+	// Every case but the first declares a version, so that each is rejected for
+	// the reason it is named after rather than for the missing version — which
+	// TestLoadJSONRequiresAnOverrideToDeclareItsVersion covers on its own.
 	cases := []struct{ name, doc string }{
 		{"malformed", `{"materials": [`},
-		{"empty id", `{"materials":[{"id":"","name":"x","alpha":[0,0,0,0,0,0]}]}`},
-		{"alpha above one", `{"materials":[{"id":"x","name":"x","alpha":[1.2,0,0,0,0,0]}]}`},
-		{"negative alpha", `{"materials":[{"id":"x","name":"x","alpha":[-0.1,0,0,0,0,0]}]}`},
-		{"too few bands", `{"materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1]}]}`},
-		{"too many bands", `{"materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1,0.1,0.1,0.1,0.1]}]}`},
-		{"duplicate id", `{"materials":[
+		{"empty id", `{"version":"t","materials":[{"id":"","name":"x","alpha":[0,0,0,0,0,0]}]}`},
+		{"alpha above one", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[1.2,0,0,0,0,0]}]}`},
+		{"negative alpha", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[-0.1,0,0,0,0,0]}]}`},
+		{"too few bands", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1]}]}`},
+		{"too many bands", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1,0.1,0.1,0.1,0.1]}]}`},
+		{"duplicate id", `{"version":"t","materials":[
 		    {"id":"x","name":"a","alpha":[0.1,0.1,0.1,0.1,0.1,0.1]},
 		    {"id":"x","name":"b","alpha":[0.2,0.2,0.2,0.2,0.2,0.2]}]}`},
 	}
@@ -297,7 +332,7 @@ func TestLoadJSONRejectsInvalidDocuments(t *testing.T) {
 // alpha == 1.0 is physically meaningful (a perfectly absorbing opening), so it
 // must be accepted even though anything above it is rejected.
 func TestLoadJSONAcceptsFullyAbsorbingMaterial(t *testing.T) {
-	const doc = `{"materials":[{"id":"open_window","name":"Open window","alpha":[1,1,1,1,1,1]}]}`
+	const doc = `{"version":"site","materials":[{"id":"open_window","name":"Open window","alpha":[1,1,1,1,1,1]}]}`
 	if _, err := material.LoadJSON(strings.NewReader(doc)); err != nil {
 		t.Fatalf("alpha = 1.0 must be accepted, got %v", err)
 	}

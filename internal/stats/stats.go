@@ -189,6 +189,12 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 		if _, ok := cat.Get(a.MaterialID); !ok {
 			return nil, &UnknownMaterialError{ID: a.MaterialID, Surface: a.Surface}
 		}
+		// The surface exists but has nothing to treat, so every path below would
+		// resolve this assignment to zero area and drop it. See
+		// ZeroAreaSurfaceError for why that is refused rather than absorbed.
+		if surfaceArea <= 0 {
+			return nil, &ZeroAreaSurfaceError{Surface: a.Surface, Index: i}
+		}
 
 		area := surfaceArea // nil AreaM2 means the whole surface
 		if a.AreaM2 != nil {

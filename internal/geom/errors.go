@@ -40,6 +40,21 @@ func (e *ApertureOverflowError) Error() string {
 		e.Wall, e.ApertureAreaM2, e.WallAreaM2)
 }
 
+// ApertureFitError reports an aperture that fits its wall by area but not by
+// shape — too wide for the wall, or too tall for the room.
+type ApertureFitError struct {
+	Index     int
+	Wall      SurfaceID
+	Dimension string // "widthM" or "heightM"
+	ValueM    float64
+	LimitM    float64
+}
+
+func (e *ApertureFitError) Error() string {
+	return fmt.Sprintf("aperture %d on %s: %s = %.4f m exceeds the %.4f m available",
+		e.Index, e.Wall, e.Dimension, e.ValueM, e.LimitM)
+}
+
 // SurfaceError reports an operation applied to the wrong kind of surface.
 type SurfaceError struct {
 	ID     SurfaceID

@@ -81,8 +81,17 @@ type Set struct {
 	order   []string // declaration order; see All
 }
 
-// Version returns the catalog version this set came from.
-func (s *Set) Version() string { return s.version }
+// Version returns the catalog version this set came from, or "" for a nil set.
+//
+// The nil case is guarded like its siblings below. A nil catalog is a caller
+// bug, but the calculation path never panics (PRD 2.2), and Version sits on that
+// path: stats.Compute reads it before anything else would have rejected the nil.
+func (s *Set) Version() string {
+	if s == nil {
+		return ""
+	}
+	return s.version
+}
 
 // Get returns the material with the given id.
 func (s *Set) Get(id string) (Material, bool) {
@@ -164,9 +173,10 @@ func CatalogV1() *Set { return seedV1.clone() }
 // document applied on top: ids already present are overridden, new ids are
 // added, and unmentioned seed materials survive.
 //
-// The pinned seed is never modified; overrides live only in the returned set.
+// The document must declare its own version. The pinned seed is never modified;
+// overrides live only in the returned set.
 func LoadJSON(r io.Reader) (*Set, error) {
-	return apply(seed.clone(), r)
+	return apply(seed.clone(), r, versionRequired)
 }
 
 // document is the on-disk catalog format, shared by the embedded seed and by
@@ -180,8 +190,21 @@ type document struct {
 	} `json:"materials"`
 }
 
+// versionPolicy says whether the document being applied has to name its own
+// version. The two callers differ: an embedded seed is the version, so it is
+// only read back and checked by [mustParseSeed], while an external override is
+// applied on top of one and must replace it. Passing the policy explicitly keeps
+// that distinction in the signature rather than resting on the fact that the
+// seeds happen to declare a version.
+type versionPolicy bool
+
+const (
+	versionFromDocument versionPolicy = false
+	versionRequired     versionPolicy = true
+)
+
 // apply decodes a catalog document from r onto set.
-func apply(set *Set, r io.Reader) (*Set, error) {
+func apply(set *Set, r io.Reader, policy versionPolicy) (*Set, error) {
 	var doc document
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
@@ -189,6 +212,16 @@ func apply(set *Set, r io.Reader) (*Set, error) {
 		return nil, &ValidationError{Reason: fmt.Sprintf("decoding catalog: %v", err)}
 	}
 
+	// An override that omits the version would inherit the seed's, and every
+	// result computed from its coefficients would then be stamped v2 while being
+	// unreproducible from v2 — which is the one thing the pinned version exists
+	// to rule out (ADR 0004).
+	if doc.Version == "" && policy == versionRequired {
+		return nil, &ValidationError{
+			Reason: `must declare a non-empty "version": results are stamped with it, ` +
+				`and inheriting the pinned catalog's version would make them unreproducible`,
+		}
+	}
 	if doc.Version != "" {
 		set.version = doc.Version
 	}
@@ -224,7 +257,7 @@ func apply(set *Set, r io.Reader) (*Set, error) {
 }
 
 func mustParseSeed(raw []byte, wantVersion string) *Set {
-	set, err := apply(&Set{}, bytes.NewReader(raw))
+	set, err := apply(&Set{}, bytes.NewReader(raw), versionFromDocument)
 	if err != nil {
 		// Unreachable in a working build: the seed is embedded from this
 		// package's own source tree and is covered by its own test.

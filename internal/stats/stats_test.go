@@ -110,6 +110,49 @@ func TestAssignmentToAnAbsentSurfaceIsATypedError(t *testing.T) {
 	}
 }
 
+// A wall may legitimately be consumed entirely by its apertures — a facade
+// modelled as glazing edge to edge — but an assignment to what is left of it
+// resolves to zero area and would be dropped without a word. The geometry stays
+// permissive; the assignment does not.
+func TestAssignmentToAFullyGlazedWallIsATypedError(t *testing.T) {
+	r := reference.Room()
+	g, err := geom.New(r, []geom.Aperture{
+		{Kind: geom.WindowKind, WidthM: r.Ly, HeightM: r.Lz, OnWall: geom.WallB},
+	})
+	if err != nil {
+		t.Fatalf("a wall filled exactly by its window must stay constructible: %v", err)
+	}
+	if area, ok := g.SurfaceArea(geom.WallB); !ok || area != 0 {
+		t.Fatalf("WALL_B area = %v (present: %v), want a surface of exactly 0 m2", area, ok)
+	}
+
+	_, err = stats.Compute(g, stats.Plan{
+		Assignments: []stats.Assignment{{Surface: geom.WallB, MaterialID: "foam_50"}},
+	}, material.Catalog())
+	var ze *stats.ZeroAreaSurfaceError
+	if !errors.As(err, &ze) {
+		t.Fatalf("got %T (%v), want *stats.ZeroAreaSurfaceError", err, err)
+	}
+	if ze.Surface != geom.WallB {
+		t.Errorf("error names surface %s, want %s", ze.Surface, geom.WallB)
+	}
+
+	// The same room with no assignment on that wall is still perfectly valid.
+	if _, err := stats.Compute(g, stats.Plan{}, material.Catalog()); err != nil {
+		t.Errorf("an untreated fully-glazed wall must remain computable: %v", err)
+	}
+}
+
+// A nil catalog is a caller bug, but it must surface as a typed error rather
+// than a panic: the calculation path never panics (PRD 2.2).
+func TestComputeWithANilCatalogDoesNotPanic(t *testing.T) {
+	_, err := stats.Compute(reference.Geometry(), stats.Plan{}, nil)
+	var me *stats.UnknownMaterialError
+	if !errors.As(err, &me) {
+		t.Fatalf("got %T (%v), want *stats.UnknownMaterialError", err, err)
+	}
+}
+
 // --- partial-area assignment -----------------------------------------------
 
 func TestAssignmentWithNoAreaCoversTheWholeSurface(t *testing.T) {

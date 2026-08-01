@@ -9,6 +9,7 @@
 package modal
 
 import (
+	"fmt"
 	"math"
 	"sort"
 
@@ -41,6 +42,49 @@ const (
 const (
 	DefaultFMaxHz              = 300.0
 	DefaultOverlapThresholdPct = 5.0
+)
+
+// Enumeration limits. They bound what one analysis may allocate; passing either
+// is a [LimitError] rather than a truncated list, for the reason given there.
+const (
+	// MaxModes bounds the enumerated mode count.
+	//
+	// A ceiling on f_max alone does not bound this, which is why the limit is
+	// stated in modes and not in hertz: the mode count grows with the room's
+	// volume as well as with frequency, so a large hall at a modest f_max
+	// enumerates just as many modes as a small room at an absurd one. The PRD
+	// reference room at the default 300 Hz has 92 modes, so this is over a
+	// hundred times the reference case, and a request that produces more is not
+	// asking a question anyone can read the answer to.
+	MaxModes = 10000
+
+	// MaxOverlaps bounds the reported overlap pairs.
+	//
+	// Capping the modes does not cap these either. The pair count grows roughly
+	// with the square of the mode count — measured on the reference room, 18947
+	// modes produce 23805471 pairs — so the pairs reach a memory-exhausting size
+	// at a mode count that is itself unremarkable.
+	//
+	// The value is taken from the top of the modal regime rather than from a
+	// round number. Modal analysis is meaningful below the Schröder frequency
+	// (ADR 0002); for the PRD reference room untreated that frequency is 722 Hz,
+	// where the census is 998 modes and 62842 pairs. A cap below that would
+	// refuse a question the two-regime model says is fair to ask. This leaves
+	// roughly three times that headroom and bounds the list near 24 MB, since an
+	// Overlap is two Modes and a float64, about 120 bytes.
+	MaxOverlaps = 200000
+
+	// maxIndexLimit is the largest per-axis index [maxIndex] may return.
+	//
+	// Converting a float64 that does not fit in an int is implementation-
+	// dependent (Go spec, "Conversions"); on amd64 it yields the most negative
+	// int, which would make every loop in Enumerate run zero times and report
+	// "no modes" for a request that is in fact unanswerable. The bound is
+	// therefore tested in float arithmetic, before the cast, so that the cast
+	// never gets to decide anything. Its exact value barely matters — MaxModes
+	// stops any real enumeration long before an axis holds a million
+	// half-wavelengths — it only has to be safely inside the int range.
+	maxIndexLimit = 1 << 20
 )
 
 // Mode is one eigenmode of the room.
@@ -168,8 +212,15 @@ func Enumerate(r geom.Room, fMaxHz float64) ([]Mode, error) {
 	}
 
 	c := r.SpeedOfSound()
-	maxIndex := func(l float64) int { return int(math.Floor(2 * l * fMaxHz / c)) }
-	nxMax, nyMax, nzMax := maxIndex(r.Lx), maxIndex(r.Ly), maxIndex(r.Lz)
+	var bound [3]int
+	for i, l := range [3]float64{r.Lx, r.Ly, r.Lz} {
+		n, err := maxIndex(l, fMaxHz, c)
+		if err != nil {
+			return nil, err
+		}
+		bound[i] = n
+	}
+	nxMax, nyMax, nzMax := bound[0], bound[1], bound[2]
 
 	var modes []Mode
 	for nx := 0; nx <= nxMax; nx++ {
@@ -185,6 +236,13 @@ func Enumerate(r geom.Room, fMaxHz float64) ([]Mode, error) {
 				}
 				t, w := Classify(nx, ny, nz)
 				modes = append(modes, Mode{NX: nx, NY: ny, NZ: nz, FreqHz: f, Type: t, EnergyWeight: w})
+				// Checked here rather than from a predicted total: the count is
+				// the exact thing being bounded, and stopping at the first mode
+				// past the limit is what keeps an oversized request cheap
+				// instead of merely detectable.
+				if len(modes) > MaxModes {
+					return nil, &LimitError{What: "modes", Count: len(modes), Limit: MaxModes}
+				}
 			}
 		}
 	}
@@ -206,6 +264,22 @@ func Enumerate(r geom.Room, fMaxHz float64) ([]Mode, error) {
 		return a.NZ < b.NZ
 	})
 	return modes, nil
+}
+
+// maxIndex returns the largest index n along an axis of length l that can still
+// satisfy f ≤ f_max, that is floor(2·l·f_max/c), and rejects any value that
+// cannot be converted to an int. See [maxIndexLimit] for why the check has to
+// happen before the conversion rather than after it.
+func maxIndex(l, fMaxHz, c float64) (int, error) {
+	n := math.Floor(2 * l * fMaxHz / c)
+	if math.IsNaN(n) || n > maxIndexLimit {
+		return 0, &OptionError{
+			Field: "fMaxHz", Value: fMaxHz,
+			Reason: fmt.Sprintf("needs mode indices up to %v along the %v m axis, over the limit of %d: lower fMaxHz",
+				n, l, maxIndexLimit),
+		}
+	}
+	return int(n), nil
 }
 
 // SchroederHz returns 2000·√(RT_mid/V), the frequency above which the modal
@@ -234,7 +308,12 @@ func SchroederHz(rtMid, volumeM3 float64) float64 {
 //
 // modes need not be sorted; the result is ordered by the lower frequency, and
 // each unordered pair appears exactly once with A below B.
-func FindOverlaps(modes []Mode, thresholdPct float64) []Overlap {
+//
+// It returns a [LimitError] past [MaxOverlaps]. That limit is not implied by
+// [MaxModes]: the pair count grows with the square of the mode count, so a mode
+// list well inside its own limit can still generate more pairs than any caller
+// can use.
+func FindOverlaps(modes []Mode, thresholdPct float64) ([]Overlap, error) {
 	sorted := append([]Mode(nil), modes...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].FreqHz < sorted[j].FreqHz })
 
@@ -253,14 +332,21 @@ func FindOverlaps(modes []Mode, thresholdPct float64) []Overlap {
 				break
 			}
 			out = append(out, Overlap{A: lo, B: hi, DeltaPct: delta})
+			if len(out) > MaxOverlaps {
+				return nil, &LimitError{What: "mode overlaps", Count: len(out), Limit: MaxOverlaps}
+			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Analyze runs the whole modal picture for a room.
 func Analyze(r geom.Room, opts Options) (Analysis, error) {
 	modes, err := Enumerate(r, opts.fMax())
+	if err != nil {
+		return Analysis{}, err
+	}
+	overlaps, err := FindOverlaps(modes, opts.threshold())
 	if err != nil {
 		return Analysis{}, err
 	}
@@ -271,7 +357,7 @@ func Analyze(r geom.Room, opts Options) (Analysis, error) {
 		Modes:               modes,
 		SchroederHz:         SchroederHz(opts.RTMid, r.Volume()),
 		OverlapThresholdPct: opts.threshold(),
-		Overlaps:            FindOverlaps(modes, opts.threshold()),
+		Overlaps:            overlaps,
 		Proportion:          CheckProportions(r, modes),
 	}
 	for _, m := range modes {

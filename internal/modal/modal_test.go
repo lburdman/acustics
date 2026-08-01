@@ -20,6 +20,15 @@ func analyze(t *testing.T, opts modal.Options) modal.Analysis {
 	return a
 }
 
+func overlaps(t *testing.T, modes []modal.Mode, thresholdPct float64) []modal.Overlap {
+	t.Helper()
+	o, err := modal.FindOverlaps(modes, thresholdPct)
+	if err != nil {
+		t.Fatalf("modal.FindOverlaps: %v", err)
+	}
+	return o
+}
+
 // --- enumeration -----------------------------------------------------------
 
 func TestModeFrequencyIsTheRectangularEigenvalueFormula(t *testing.T) {
@@ -98,6 +107,95 @@ func TestNonPositiveFMaxIsATypedError(t *testing.T) {
 		if !errors.As(err, &oe) {
 			t.Errorf("fMax %v: got %T (%v), want *modal.OptionError", bad, err, err)
 		}
+	}
+}
+
+// An enumeration too large to answer must say so. Truncating would hand back a
+// mode census, a third-octave distribution and a Bonello verdict computed over
+// an arbitrary subset, with nothing in the result to say it was cut short.
+func TestEnumerateRefusesToProduceMoreThanMaxModes(t *testing.T) {
+	// The reference room reaches ~18900 modes at 2 kHz, comfortably past the
+	// limit; the enumeration stops at the first mode over it, so this is cheap.
+	modes, err := modal.Enumerate(reference.Room(), 2000)
+	var le *modal.LimitError
+	if !errors.As(err, &le) {
+		t.Fatalf("got %d modes and %T (%v), want *modal.LimitError", len(modes), err, err)
+	}
+	if modes != nil {
+		t.Error("a rejected enumeration must not also return a partial mode list")
+	}
+	if le.Limit != modal.MaxModes || le.Count <= modal.MaxModes {
+		t.Errorf("error reports %d modes against a limit of %d, want a count over %d",
+			le.Count, le.Limit, modal.MaxModes)
+	}
+	// And the same room at the default ceiling stays well inside the limit.
+	if _, err := modal.Enumerate(reference.Room(), modal.DefaultFMaxHz); err != nil {
+		t.Fatalf("the reference room at %v Hz must still enumerate: %v", modal.DefaultFMaxHz, err)
+	}
+}
+
+// The pair count grows with the square of the mode count, so MaxModes does not
+// imply MaxOverlaps and the second limit has to be checked on its own.
+func TestFindOverlapsRefusesToProduceMoreThanMaxOverlaps(t *testing.T) {
+	// Degenerate modes at one frequency: every pair is an overlap, so n modes
+	// give n(n-1)/2 pairs. 640 gives 204480, just over the limit.
+	degenerate := func(n int) []modal.Mode {
+		modes := make([]modal.Mode, n)
+		for i := range modes {
+			modes[i] = modal.Mode{NX: i, FreqHz: 100, Type: modal.Axial, EnergyWeight: 1}
+		}
+		return modes
+	}
+
+	over, err := modal.FindOverlaps(degenerate(640), 5)
+	var le *modal.LimitError
+	if !errors.As(err, &le) {
+		t.Fatalf("got %d overlaps and %T (%v), want *modal.LimitError", len(over), err, err)
+	}
+	if over != nil {
+		t.Error("a rejected search must not also return a partial overlap list")
+	}
+	if le.Limit != modal.MaxOverlaps || le.Count <= modal.MaxOverlaps {
+		t.Errorf("error reports %d overlaps against a limit of %d, want a count over %d",
+			le.Count, le.Limit, modal.MaxOverlaps)
+	}
+	// 100 modes give 4950 pairs, which must still come back in full.
+	if got := overlaps(t, degenerate(100), 5); len(got) != 100*99/2 {
+		t.Errorf("got %d overlaps, want %d", len(got), 100*99/2)
+	}
+}
+
+// The limits exist to refuse requests nobody can read, not to shrink the modal
+// regime. ADR 0002 places that regime below the Schröder frequency, and the PRD
+// quotes 722 Hz for the untreated reference room (§B4) — the highest frequency
+// at which asking for this room's modes is still a fair question. The census
+// there is 998 modes and 62842 pairs, so a cap set much below MaxOverlaps would
+// refuse it. This guards the limits from being tightened into the physics.
+func TestTheReferenceRoomStillAnalysesAtItsSchroederFrequency(t *testing.T) {
+	a, err := modal.Analyze(reference.Room(), modal.Options{FMaxHz: 722})
+	if err != nil {
+		t.Fatalf("the reference room at its untreated Schröder frequency must "+
+			"analyse, but the input limits refused it: %v", err)
+	}
+	if a.Counts.Total < 900 {
+		t.Errorf("total modes = %d, want the full census (~998), not a truncated one",
+			a.Counts.Total)
+	}
+}
+
+// modal is a library and the API is only one of its callers, so the float-to-int
+// conversion is guarded here rather than left to the caller's own ceiling.
+// Without the guard the cast wraps to the most negative int, every loop runs
+// zero times, and the room reports no modes at all — an empty answer to a
+// question that has none.
+func TestEnumerateRejectsAnFMaxTooLargeToIndex(t *testing.T) {
+	modes, err := modal.Enumerate(reference.Room(), 1e300)
+	var oe *modal.OptionError
+	if !errors.As(err, &oe) {
+		t.Fatalf("got %d modes and %T (%v), want *modal.OptionError", len(modes), err, err)
+	}
+	if len(modes) != 0 {
+		t.Errorf("got %d modes alongside the error", len(modes))
 	}
 }
 
@@ -232,7 +330,7 @@ func TestOverlapDeltaIsRelativeToTheLowerFrequency(t *testing.T) {
 		{NX: 0, NY: 1, NZ: 0, FreqHz: 100, Type: modal.Axial, EnergyWeight: 1},
 		{NX: 0, NY: 0, NZ: 1, FreqHz: 103, Type: modal.Axial, EnergyWeight: 1},
 	}
-	got := modal.FindOverlaps(modes, 5)
+	got := overlaps(t, modes, 5)
 	if len(got) != 1 {
 		t.Fatalf("got %d overlaps, want 1", len(got))
 	}
@@ -248,20 +346,20 @@ func TestOverlapsRespectTheThreshold(t *testing.T) {
 	modes := []modal.Mode{
 		{FreqHz: 100}, {FreqHz: 104}, {FreqHz: 130},
 	}
-	if got := modal.FindOverlaps(modes, 5); len(got) != 1 {
+	if got := overlaps(t, modes, 5); len(got) != 1 {
 		t.Errorf("threshold 5%%: got %d overlaps, want 1", len(got))
 	}
-	if got := modal.FindOverlaps(modes, 2); len(got) != 0 {
+	if got := overlaps(t, modes, 2); len(got) != 0 {
 		t.Errorf("threshold 2%%: got %d overlaps, want 0", len(got))
 	}
-	if got := modal.FindOverlaps(modes, 40); len(got) != 3 {
+	if got := overlaps(t, modes, 40); len(got) != 3 {
 		t.Errorf("threshold 40%%: got %d overlaps, want all 3 pairs", len(got))
 	}
 }
 
 func TestOverlapsAreReportedOncePerPair(t *testing.T) {
 	modes := []modal.Mode{{FreqHz: 100}, {FreqHz: 101}, {FreqHz: 102}}
-	got := modal.FindOverlaps(modes, 10)
+	got := overlaps(t, modes, 10)
 	if len(got) != 3 { // (0,1), (0,2), (1,2) — each once
 		t.Fatalf("got %d overlaps, want 3 unordered pairs", len(got))
 	}
