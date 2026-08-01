@@ -2,7 +2,12 @@
 
 ## Status
 
-Accepted (B0).
+Accepted (B0). **Extended by
+[0013](0013-pyroomacoustics-validates-the-statistical-core.md)**, which found a
+same-model third-party oracle for the statistical core
+(`pyroomacoustics.Room.rt60_theory` implements Sabine and Eyring). The
+prohibition below on comparing statistical RT60 against *image-source* RT60 is
+unchanged and still binding.
 
 ## Context
 
@@ -61,6 +66,10 @@ human task, not an automated dependency.
 - The statistical core has no external oracle at all. Its goldens are therefore
   arithmetic that anyone can reproduce by hand from the §7 table — which is why
   the catalog is pinned in [0004](0004-octave-band-vector-and-pinned-catalog.md).
+  *(Superseded by [0013](0013-pyroomacoustics-validates-the-statistical-core.md):
+  `rt60_theory` turned out to implement the same statistical model, so a 1:1
+  external check does exist. The hand-reproducible goldens remain the primary
+  oracle; the third-party check is an addition, not a replacement.)*
 - B6 becomes genuinely deferrable: it validates modal frequencies, which are
   already independently checked in closed form, so its absence weakens nothing
   that was not already covered.

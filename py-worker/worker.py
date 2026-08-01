@@ -19,11 +19,17 @@ such; nothing gates on it. See ../docs/adr/0006-validation-strategy.md.
 
 Oracle selection
 ----------------
-`pyroomacoustics` is used when importable. When it is not, the worker falls back
-to its own numpy implementation written from the eigenvalue equation. That is
-still a second implementation in a second language, but it is not a third-party
-check, so the response always states which one ran and the validation report
-prints it.
+`worker.oracle` reports what actually computed *this* response, per operation —
+not what happens to be installed. That distinction is load-bearing:
+
+* `validate.modal` always reports `independent`, because pyroomacoustics has no
+  eigenmode API at all. Its room model exposes `image_source_model`,
+  `measure_rt60` and `rt60_theory`, and nothing modal. Labelling the modal
+  census `pyroomacoustics` merely because the package imports would be a false
+  provenance claim on a number it never touched.
+* `validate.statistical` reports `pyroomacoustics` and genuinely uses it: its
+  `rt60_theory` implements Sabine and Eyring, the same statistical model the Go
+  core implements, so this is a real 1:1 third-party cross-check.
 """
 
 from __future__ import annotations
@@ -34,7 +40,7 @@ import sys
 from typing import Any
 
 WORKER_NAME = "acustics-py-worker"
-WORKER_VERSION = 1
+WORKER_VERSION = 2
 
 # The fixed octave-band grid, mirroring internal/octave (ADR 0004).
 BANDS_HZ = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0]
@@ -43,13 +49,17 @@ ORACLE_PRA = "pyroomacoustics"
 ORACLE_INDEPENDENT = "independent"
 
 
-def detect_oracle() -> str:
-    """Return the best available oracle, without importing numpy eagerly."""
+def pra_available() -> bool:
+    """Whether pyroomacoustics can be imported.
+
+    This is availability, NOT provenance. An operation reports the oracle that
+    actually produced its numbers; see the module docstring.
+    """
     try:
         import pyroomacoustics  # noqa: F401
     except Exception:
-        return ORACLE_INDEPENDENT
-    return ORACLE_PRA
+        return False
+    return True
 
 
 class WorkerError(Exception):
@@ -138,7 +148,14 @@ def enumerate_modes(lx: float, ly: float, lz: float, f_max: float, c: float) -> 
     return modes
 
 
-def op_validate_modal(req: dict[str, Any], oracle: str) -> dict[str, Any]:
+def op_validate_modal(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any], str]:
+    """Enumerate the room's eigenmodes.
+
+    Always reports ORACLE_INDEPENDENT, whether or not pyroomacoustics is
+    installed, because pyroomacoustics has no eigenmode API to call. Reporting
+    otherwise would attach a third-party provenance to a number no third party
+    computed.
+    """
     lx, ly, lz = require_room(req)
     f_max = require_positive(req, "fMaxHz", 300.0)
     c = require_positive(req, "speedOfSoundMps", 343.0)
@@ -155,13 +172,96 @@ def op_validate_modal(req: dict[str, Any], oracle: str) -> dict[str, Any]:
         "totalModes": len(modes),
         "counts": counts,
         "modes": modes,
-    }
+    }, ORACLE_INDEPENDENT
+
+
+# --- statistical cross-check (genuinely third-party) -----------------------
+
+
+def require_absorption(req: dict[str, Any]) -> list[float]:
+    alpha = req.get("meanAbsorption")
+    if not isinstance(alpha, list) or len(alpha) != len(BANDS_HZ):
+        raise WorkerError(
+            "INVALID_PARAM",
+            f"'meanAbsorption' must be an array of exactly {len(BANDS_HZ)} floats",
+        )
+    out = []
+    for i, a in enumerate(alpha):
+        if not isinstance(a, (int, float)) or isinstance(a, bool):
+            raise WorkerError("INVALID_PARAM", f"meanAbsorption[{i}] must be a number")
+        a = float(a)
+        if not math.isfinite(a) or a <= 0 or a >= 1:
+            raise WorkerError(
+                "INVALID_PARAM",
+                f"meanAbsorption[{i}] = {a} must lie strictly within (0, 1)",
+            )
+        out.append(a)
+    return out
+
+
+def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any], str]:
+    """Cross-check Sabine and Eyring against pyroomacoustics.
+
+    This IS a legitimate 1:1 comparison, unlike the image-source RT60. Both
+    sides evaluate the *same* statistical model: total absorption, volume, a
+    diffuse-field assumption. pyroomacoustics' `rt60_theory` implements exactly
+    the two formulas the Go core implements.
+
+    One systematic difference is expected and is not an error. pyroomacoustics
+    uses Sabine's constant at full precision, 24*ln(10)/c = 0.16111..., while
+    the PRD fixes the conventional rounded 0.161. That is a uniform +0.0707%
+    bias in every band of both formulas, and the caller is told the exact figure
+    rather than being left to widen a tolerance until it fits.
+
+    The caller supplies the mean absorption the Go core already resolved, so the
+    worker never needs the material catalog. Feeding pyroomacoustics a uniform
+    per-wall absorption of that value reproduces the same total absorption area
+    A = a * S, which is the only room property either formula depends on.
+    """
+    if not pra_ok:
+        raise WorkerError(
+            "ORACLE_UNAVAILABLE",
+            "validate.statistical requires pyroomacoustics; install it with "
+            "'pip install pyroomacoustics'",
+        )
+
+    import pyroomacoustics as pra
+
+    lx, ly, lz = require_room(req)
+    c = require_positive(req, "speedOfSoundMps", 343.0)
+    alpha = require_absorption(req)
+
+    sabine, eyring = [], []
+    for a in alpha:
+        room = pra.ShoeBox([lx, ly, lz], fs=16000, materials=pra.Material(a), max_order=0)
+        room.c = c
+        sabine.append(float(room.rt60_theory(formula="sabine")))
+        eyring.append(float(room.rt60_theory(formula="eyring")))
+
+    def mid(v: list[float]) -> float:
+        return (v[2] + v[3] + v[4]) / 3
+
+    return {
+        "sabine": sabine,
+        "eyring": eyring,
+        "sabineMid": mid(sabine),
+        "eyringMid": mid(eyring),
+        "comparability": "exact",
+        "sabineConstant": 24 * math.log(10) / c,
+        "expectedBiasPct": (24 * math.log(10) / c) / 0.161 * 100 - 100,
+        "note": (
+            "Same physical model as the Go core, so this is a 1:1 check. The only "
+            "expected difference is Sabine's constant: pyroomacoustics uses "
+            "24*ln(10)/c while the PRD fixes the rounded 0.161, a uniform "
+            "+0.0707% bias at c = 343 m/s."
+        ),
+    }, ORACLE_PRA
 
 
 # --- order-of-magnitude RT reference ---------------------------------------
 
 
-def op_reference_rt60(req: dict[str, Any], oracle: str) -> dict[str, Any]:
+def op_reference_rt60(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any], str]:
     """An RT60 figure for orientation only.
 
     NOT comparable 1:1 with the statistical RT60 the Go core computes; see the
@@ -182,10 +282,12 @@ def op_reference_rt60(req: dict[str, Any], oracle: str) -> dict[str, Any]:
     volume = lx * ly * lz
     surface = 2 * (lx * ly + lx * lz + ly * lz)
 
-    if oracle == ORACLE_PRA:
+    if pra_ok:
         rt60, method = _rt60_pyroomacoustics(lx, ly, lz, alpha, c)
+        used = ORACLE_PRA
     else:
         rt60, method = _rt60_independent(volume, surface, alpha), "sabine-independent"
+        used = ORACLE_INDEPENDENT
 
     return {
         "method": method,
@@ -195,7 +297,7 @@ def op_reference_rt60(req: dict[str, Any], oracle: str) -> dict[str, Any]:
             "Not comparable 1:1 with the statistical RT60 of Sabine/Eyring. "
             "Reported for orientation only; see ADR 0006."
         ),
-    }
+    }, used
 
 
 def _rt60_pyroomacoustics(
@@ -265,6 +367,7 @@ def _rt60_independent(volume: float, surface: float, alpha: list[float]) -> list
 
 OPS = {
     "validate.modal": op_validate_modal,
+    "validate.statistical": op_validate_statistical,
     "reference.rt60": op_reference_rt60,
 }
 
@@ -275,12 +378,20 @@ SPECIFIED_NOT_IMPLEMENTED = {"analyze", "compare", "modeField"}
 
 
 def handle(req: dict[str, Any]) -> dict[str, Any]:
-    oracle = detect_oracle()
+    pra_ok = pra_available()
     op = req.get("op")
+
+    # oracleAvailable is what is installed; oracle is what actually produced
+    # this response. They differ on purpose — see the module docstring.
     response: dict[str, Any] = {
         "op": op,
         "requestId": req.get("requestId"),
-        "worker": {"name": WORKER_NAME, "version": WORKER_VERSION, "oracle": oracle},
+        "worker": {
+            "name": WORKER_NAME,
+            "version": WORKER_VERSION,
+            "oracle": None,
+            "oracleAvailable": ORACLE_PRA if pra_ok else ORACLE_INDEPENDENT,
+        },
     }
 
     try:
@@ -292,7 +403,9 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
         fn = OPS.get(op) if isinstance(op, str) else None
         if fn is None:
             raise WorkerError("UNSUPPORTED_OP", f"unknown operation {op!r}")
-        response["result"] = fn(req, oracle)
+        result, oracle_used = fn(req, pra_ok)
+        response["result"] = result
+        response["worker"]["oracle"] = oracle_used
     except WorkerError as e:
         response["error"] = {"code": e.code, "message": e.message}
     except Exception as e:  # pragma: no cover - defensive
@@ -311,7 +424,12 @@ def main(argv: list[str]) -> int:
         json.dump(
             {
                 "op": None,
-                "worker": {"name": WORKER_NAME, "version": WORKER_VERSION, "oracle": detect_oracle()},
+                "worker": {
+                    "name": WORKER_NAME,
+                    "version": WORKER_VERSION,
+                    "oracle": None,
+                    "oracleAvailable": ORACLE_PRA if pra_available() else ORACLE_INDEPENDENT,
+                },
                 "error": {"code": "MALFORMED_REQUEST", "message": str(e)},
             },
             sys.stdout,

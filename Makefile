@@ -31,7 +31,7 @@ lint: ## gofmt check + go vet
 	$(GO) vet $(PKGS)
 
 .PHONY: py-test
-py-test: ## Run the Python validation worker's tests (needs python3 + numpy)
+py-test: ## Run the Python validation worker's tests (numpy required; pyroomacoustics enables the statistical cross-check)
 	python3 py-worker/test_worker.py
 
 .PHONY: validate

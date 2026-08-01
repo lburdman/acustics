@@ -90,7 +90,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0012 were added as the decisions were made, not
+   first line of code; 0007–0013 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.
@@ -99,7 +99,7 @@ Read these three documents in order; they answer different questions.
 the one-glance answer to "is this still correct", with obtained versus expected
 for every golden check the PRD names.
 
-**Current state: 73 gating checks, 72 passing, 1 failing.** The failure is a
+**Current state: 76 gating checks, 75 passing, 1 failing.** The failure is a
 defect in the PRD's expected value for one scenario, not in the code — the
 arithmetic is in [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md) and the
 tolerance was not widened to hide it.
@@ -153,15 +153,28 @@ means minting `v2` and recomputing the affected goldens deliberately.
 
 ### The external oracle
 
-`py-worker/` holds an independent Python implementation used to cross-check
-**modal frequencies only** — the one quantity where a 1:1 comparison against an
-outside tool is meaningful. Reverberation time is deliberately *not*
-cross-compared: `pyroomacoustics` derives it from a simulated impulse response
-and Sabine/Eyring from a diffuse-field assumption, so a tolerance across that gap
-would measure nothing ([ADR 0006](docs/adr/0006-validation-strategy.md)).
+`py-worker/` cross-checks two things, against two different oracles, and is
+careful about which is which:
+
+- **Modal frequencies** against its own numpy implementation of the eigenvalue
+  equation. `pyroomacoustics` has no eigenmode API, so it cannot help here — and
+  the worker reports `oracle: independent` even when the library is installed,
+  rather than claiming a provenance it does not have.
+- **Sabine and Eyring** against `pyroomacoustics.Room.rt60_theory`, which
+  implements the same statistical model. This *is* a third-party 1:1 check. The
+  only expected difference is Sabine's constant — pyroomacoustics uses
+  `24·ln(10)/c`, the PRD fixes the rounded `0.161` — a uniform **+0.0707%**
+  that the check subtracts as a prediction and then asserts the residual is
+  float noise.
+
+The image-source RT60 is still never compared against the statistical one: those
+are different physical models and a tolerance across that gap would measure
+nothing ([ADR 0006](docs/adr/0006-validation-strategy.md),
+[ADR 0013](docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md)).
 
 ```sh
-make py-test   # the worker's own suite (needs python3 + numpy)
+pip install numpy pyroomacoustics
+make py-test   # numpy alone is enough; pyroomacoustics adds the statistical check
 ```
 
 `py-worker/CONTRACT.md` specifies the whole wire format, so a worker can be

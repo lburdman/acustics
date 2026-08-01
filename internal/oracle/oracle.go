@@ -62,9 +62,17 @@ type WorkerInfo struct {
 	Name    string `json:"name"`
 	Version int    `json:"version"`
 
-	// Oracle is "pyroomacoustics" or "independent". It decides how much the
-	// comparison is worth and is always reported rather than assumed.
+	// Oracle is what actually produced THIS response: "pyroomacoustics" or
+	// "independent". It decides how much the comparison is worth and is always
+	// reported rather than inferred from what happens to be installed.
 	Oracle string `json:"oracle"`
+
+	// OracleAvailable is what could have been used. It differs from Oracle on
+	// purpose: pyroomacoustics has no eigenmode API, so a modal census is
+	// computed independently even when the library is installed. Collapsing the
+	// two fields would attach a third-party provenance to a number no third
+	// party computed.
+	OracleAvailable string `json:"oracleAvailable"`
 }
 
 // WorkerError is an application-level failure from the worker.
@@ -195,6 +203,55 @@ func (c Client) ValidateModal(ctx context.Context, lx, ly, lz, fMaxHz, speedOfSo
 	var out ModalResult
 	if err := json.Unmarshal(resp.Result, &out); err != nil {
 		return nil, fmt.Errorf("decoding validate.modal result: %w", err)
+	}
+	out.Oracle = resp.Worker.Oracle
+	return &out, nil
+}
+
+// StatisticalResult is the validate.statistical payload: Sabine and Eyring as
+// computed by pyroomacoustics.
+type StatisticalResult struct {
+	Sabine    []float64 `json:"sabine"`
+	Eyring    []float64 `json:"eyring"`
+	SabineMid float64   `json:"sabineMid"`
+	EyringMid float64   `json:"eyringMid"`
+
+	// Comparability is "exact" for this operation: both sides evaluate the same
+	// statistical model, unlike the image-source RT60 (ADR 0006).
+	Comparability string `json:"comparability"`
+
+	// SabineConstant is the worker's 24*ln(10)/c. ExpectedBiasPct is the
+	// resulting uniform offset against the PRD's rounded 0.161 — a predicted,
+	// explained difference rather than tolerance slack.
+	SabineConstant  float64 `json:"sabineConstant"`
+	ExpectedBiasPct float64 `json:"expectedBiasPct"`
+	Note            string  `json:"note"`
+
+	Oracle string `json:"-"`
+}
+
+// ValidateStatistical cross-checks Sabine and Eyring against pyroomacoustics.
+//
+// meanAlpha is the per-band mean absorption the Go core already resolved, so
+// the worker never needs the material catalog. Values must lie strictly within
+// (0, 1).
+func (c Client) ValidateStatistical(ctx context.Context, lx, ly, lz, speedOfSound float64, meanAlpha []float64) (*StatisticalResult, error) {
+	resp, err := c.Call(ctx, map[string]any{
+		"op":              "validate.statistical",
+		"requestId":       "validate-statistical",
+		"room":            map[string]float64{"lx": lx, "ly": ly, "lz": lz},
+		"speedOfSoundMps": speedOfSound,
+		"meanAbsorption":  meanAlpha,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Error != nil {
+		return nil, resp.Error
+	}
+	var out StatisticalResult
+	if err := json.Unmarshal(resp.Result, &out); err != nil {
+		return nil, fmt.Errorf("decoding validate.statistical result: %w", err)
 	}
 	out.Oracle = resp.Worker.Oracle
 	return &out, nil

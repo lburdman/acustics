@@ -20,14 +20,14 @@ over — see *Deviations* below.
 | B4 | Modal core | DONE | `42a3861` | every golden exact, including the gating Y/Z overlap; ADR 0011 |
 | B5 | Modal pressure field | DONE | `51893ab` | goldens PASS; ADR 0012 — the field is never rescaled |
 | B7 | HTTP API | DONE | `d750501` | end-to-end golden PASS; all four PRD error cases; CalcEngine seam (ADR 0005) |
-| B6 | Validation worker (Python) | DONE | `78cb3d5` | external oracle agrees on all 92 modes, worst delta 0.0 Hz; RT deliberately not compared |
+| B6 | Validation worker (Python) | DONE | `78cb3d5` | modal: agrees on all 92 modes, worst delta 0.0 Hz. Statistical: agrees with pyroomacoustics to 1e-6 after the predicted constant offset (ADR 0013) |
 | B8 | Minimal frontend | DONE | `e49f057` | plain HTML/CSS/JS; fixed-scale heatmap, nodal plane explained |
 
 States: `TODO` · `DOING` · `BLOCKED` · `DONE`. **No batch ended `BLOCKED`.**
 
 ## Validation summary
 
-`make validate` → **73 gating checks, 72 passing, 1 failing**, plus 2
+`make validate` → **76 gating checks, 75 passing, 1 failing**, plus 3
 informational references. Full obtained-versus-expected ledger in
 [`VALIDATION_REPORT.md`](VALIDATION_REPORT.md).
 
@@ -90,15 +90,19 @@ check is a deliberately permissive envelope and the code says so. The computed
 ratios are exposed for anyone wanting to plot the room themselves.
 [ADR 0011](docs/adr/0011-bolt-envelope-approximation.md).
 
-### 6. The external oracle that ran was `independent`, not `pyroomacoustics`
+### 6. Oracle provenance is per-operation, not per-installation
 
-`pyroomacoustics` is not installed in this environment, so the worker fell back
-to its own numpy implementation written from the eigenvalue equation. That is a
-second implementation in a second language — a real cross-check — but not a
-third-party tool. The worker states which oracle ran in every response and the
-validation report prints it, so the distinction is never lost. Installing
-`pyroomacoustics` and re-running `make validate` upgrades the check with no code
-change.
+`pyroomacoustics` is now installed. It does **not** validate the modal census:
+it has no eigenmode API at all (`image_source_model`, `measure_rt60`,
+`rt60_theory` and nothing else), so the modal cross-check runs against the
+worker's own numpy implementation and reports `oracle: independent` — a second
+implementation in a second language, but not a third-party tool.
+
+It **does** validate the statistical core, which ADR 0006 had recorded as having
+no external oracle: `rt60_theory` implements Sabine and Eyring, the same model
+as `internal/stats`. All twelve band-method pairs agree to within 1.06e-6 of the
+predicted +0.0707% Sabine-constant offset.
+[ADR 0013](docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md).
 
 ## Not done, by design
 
@@ -120,4 +124,4 @@ change.
   [`docs/TDD_EVIDENCE.md`](docs/TDD_EVIDENCE.md).
 - Architectural decisions were logged as ADRs at the moment they were taken, not
   reconstructed at the end: 0001–0007 in B0, 0008 in B1, 0009 and 0010 in B2,
-  0011 in B4, 0012 in B5.
+  0011 in B4, 0012 in B5, and 0013 when pyroomacoustics was added afterwards.

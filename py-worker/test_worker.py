@@ -10,6 +10,7 @@ on a machine that has nothing installed but Python and numpy.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import unittest
@@ -45,10 +46,22 @@ class TestEnvelope(unittest.TestCase):
         self.assertEqual(got["op"], "validate.modal")
         self.assertEqual(got["requestId"], "abc-123")
 
-    def test_response_always_states_which_oracle_ran(self):
+    def test_response_states_the_oracle_that_actually_ran(self):
         got = call({"op": "validate.modal", "room": ROOM})
-        oracle = got["worker"]["oracle"]
-        self.assertIn(oracle, ("pyroomacoustics", "independent"))
+        self.assertIn(got["worker"]["oracle"], ("pyroomacoustics", "independent"))
+        self.assertIn(got["worker"]["oracleAvailable"], ("pyroomacoustics", "independent"))
+
+    # The distinction that keeps the provenance honest: pyroomacoustics has no
+    # eigenmode API, so a modal census is ALWAYS computed independently, even
+    # when the library is installed. Reporting otherwise would attach a
+    # third-party provenance to a number no third party produced.
+    def test_modal_never_claims_pyroomacoustics_provenance(self):
+        got = call({"op": "validate.modal", "room": ROOM})
+        self.assertEqual(got["worker"]["oracle"], "independent")
+
+    def test_oracle_is_null_when_no_operation_ran(self):
+        got = call({"op": "nope"})
+        self.assertIsNone(got["worker"]["oracle"])
 
     def test_result_and_error_are_mutually_exclusive(self):
         ok = call({"op": "validate.modal", "room": ROOM})
@@ -174,6 +187,64 @@ class TestModalOracle(unittest.TestCase):
         orders = [m["nx"] + m["ny"] + m["nz"] for m in axials]
         for n in set(orders):
             self.assertEqual(orders.count(n), 3)
+
+
+class TestStatisticalOracle(unittest.TestCase):
+    """pyroomacoustics implements the SAME statistical model as the Go core, so
+    this is a real 1:1 check rather than an order-of-magnitude reference."""
+
+    UNTREATED_ALPHA = [0.029570, 0.023766, 0.029178, 0.026341, 0.023976, 0.031815]
+
+    def setUp(self):
+        if not worker.pra_available():
+            self.skipTest("pyroomacoustics not installed")
+
+    def test_statistical_check_is_labelled_exact(self):
+        got = call({"op": "validate.statistical", "room": ROOM,
+                    "meanAbsorption": self.UNTREATED_ALPHA, "speedOfSoundMps": 343.0})
+        self.assertEqual(got["worker"]["oracle"], "pyroomacoustics")
+        self.assertEqual(got["result"]["comparability"], "exact")
+
+    def test_sabine_and_eyring_match_the_closed_form_to_the_constant(self):
+        got = call({"op": "validate.statistical", "room": ROOM,
+                    "meanAbsorption": self.UNTREATED_ALPHA, "speedOfSoundMps": 343.0})["result"]
+        V = ROOM["lx"] * ROOM["ly"] * ROOM["lz"]
+        S = 2 * (ROOM["lx"] * ROOM["ly"] + ROOM["lx"] * ROOM["lz"] + ROOM["ly"] * ROOM["lz"])
+
+        # The only expected difference is Sabine's constant: pyroomacoustics uses
+        # 24*ln(10)/c, the PRD fixes the rounded 0.161 -> a uniform +0.0707%.
+        #
+        # Tolerance is relative, at 1e-5. Two properties of pyroomacoustics'
+        # geometry set the floor, and neither is a disagreement about the
+        # formula:
+        #   * it stores the room volume as numpy float32 (~7 significant
+        #     digits), contributing ~9e-8 relative;
+        #   * it derives each wall's area from polygon vertices rather than
+        #     multiplying two edge lengths, contributing ~-2.8e-8, then sums
+        #     over six walls.
+        # Measured worst case across 8 absorption levels and both formulas is
+        # 1.09e-6 relative. 1e-5 leaves an order of magnitude of headroom and is
+        # still four orders below anything audible; a real formula error would
+        # show up at the percent level.
+        k = 24 * math.log(10) / 343.0
+        for i, a in enumerate(self.UNTREATED_ALPHA):
+            want_sabine = k * V / (a * S)
+            want_eyring = -k * V / (S * math.log(1 - a))
+            self.assertAlmostEqual(got["sabine"][i], want_sabine, delta=1e-5 * want_sabine)
+            self.assertAlmostEqual(got["eyring"][i], want_eyring, delta=1e-5 * want_eyring)
+
+        self.assertAlmostEqual(got["expectedBiasPct"], 0.0707, places=3)
+
+    def test_eyring_is_never_longer_than_sabine(self):
+        got = call({"op": "validate.statistical", "room": ROOM,
+                    "meanAbsorption": self.UNTREATED_ALPHA, "speedOfSoundMps": 343.0})["result"]
+        for s, e in zip(got["sabine"], got["eyring"]):
+            self.assertLessEqual(e, s)
+
+    def test_absorption_outside_the_open_unit_interval_is_rejected(self):
+        for bad in ([0.0] * 6, [1.0] * 6, [0.1, 0.1, 0.1], [-0.1] * 6, ["x"] * 6):
+            got = call({"op": "validate.statistical", "room": ROOM, "meanAbsorption": bad})
+            self.assertEqual(got["error"]["code"], "INVALID_PARAM", bad)
 
 
 class TestRT60Reference(unittest.TestCase):

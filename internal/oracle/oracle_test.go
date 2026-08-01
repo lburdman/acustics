@@ -9,9 +9,12 @@ import (
 	"time"
 
 	"github.com/mburdman/acustics/internal/geom"
+	"github.com/mburdman/acustics/internal/material"
 	"github.com/mburdman/acustics/internal/modal"
+	"github.com/mburdman/acustics/internal/octave"
 	"github.com/mburdman/acustics/internal/oracle"
 	"github.com/mburdman/acustics/internal/reference"
+	"github.com/mburdman/acustics/internal/stats"
 )
 
 // requireWorker skips when Python or the worker script is absent. B6 is
@@ -169,3 +172,115 @@ func TestCallRespectsContextCancellation(t *testing.T) {
 }
 
 func geomCube(l float64) geom.Room { return geom.Room{Lx: l, Ly: l, Lz: l} }
+
+// --- statistical cross-check ------------------------------------------------
+
+// pyroomacoustics implements Sabine and Eyring — the SAME statistical model the
+// Go core implements — so this is a legitimate 1:1 check, unlike the
+// image-source RT60. Before pyroomacoustics was installed the statistical core
+// had no external oracle at all (ADR 0006); this closes that gap.
+//
+// One difference is expected and predicted rather than tolerated: pyroomacoustics
+// uses Sabine's constant at full precision (24·ln(10)/c = 0.161114) while the PRD
+// fixes the conventional rounded 0.161. That is a uniform +0.0707% bias, and the
+// assertion below pins that exact figure rather than widening a band until it fits.
+func TestExternalOracleAgreesOnSabineAndEyring(t *testing.T) {
+	c := requireWorker(t)
+
+	res, err := stats.Compute(reference.Geometry(), reference.Untreated(), material.Catalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := reference.Room()
+
+	alpha := make([]float64, len(res.MeanAlpha))
+	copy(alpha, res.MeanAlpha[:])
+
+	ext, err := c.ValidateStatistical(context.Background(), room.Lx, room.Ly, room.Lz,
+		room.SpeedOfSound(), alpha)
+	if err != nil {
+		var we *oracle.WorkerError
+		if errors.As(err, &we) && we.Code == "ORACLE_UNAVAILABLE" {
+			t.Skipf("pyroomacoustics not installed: %v", we.Message)
+		}
+		t.Fatalf("worker call failed: %v", err)
+	}
+
+	if ext.Oracle != "pyroomacoustics" {
+		t.Fatalf("oracle = %q; this check is only meaningful against pyroomacoustics", ext.Oracle)
+	}
+	if ext.Comparability != "exact" {
+		t.Errorf("comparability = %q, want %q", ext.Comparability, "exact")
+	}
+
+	// The whole point: the deviation must be the Sabine-constant bias in EVERY
+	// band of BOTH formulas, and nothing else. A real disagreement would not be
+	// this uniform.
+	const wantBiasPct = 0.0707
+	const slackPct = 0.002
+
+	for i, b := range octave.Bands() {
+		for _, cmp := range []struct {
+			name       string
+			ours, ext_ float64
+		}{
+			{"Sabine", res.Sabine[b], ext.Sabine[i]},
+			{"Eyring", res.Eyring[b], ext.Eyring[i]},
+		} {
+			dev := (cmp.ext_ - cmp.ours) / cmp.ours * 100
+			if math.Abs(dev-wantBiasPct) > slackPct {
+				t.Errorf("band %s %s: core %.6f s, pyroomacoustics %.6f s, deviation %+.4f%% "+
+					"(want %+.4f%% — the Sabine-constant rounding and nothing more)",
+					b, cmp.name, cmp.ours, cmp.ext_, dev, wantBiasPct)
+			}
+		}
+	}
+
+	if math.Abs(ext.ExpectedBiasPct-wantBiasPct) > slackPct {
+		t.Errorf("worker predicts a %+.4f%% bias, expected %+.4f%%", ext.ExpectedBiasPct, wantBiasPct)
+	}
+}
+
+// The treated room has very uneven absorption, which is where the two RT60
+// *models* would diverge — but Sabine and Eyring are the same model on both
+// sides, so the agreement must be just as tight here.
+func TestStatisticalAgreementHoldsForATreatedRoom(t *testing.T) {
+	c := requireWorker(t)
+
+	res, err := stats.Compute(reference.Geometry(), reference.Optimal(), material.Catalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := reference.Room()
+	alpha := make([]float64, len(res.MeanAlpha))
+	copy(alpha, res.MeanAlpha[:])
+
+	ext, err := c.ValidateStatistical(context.Background(), room.Lx, room.Ly, room.Lz,
+		room.SpeedOfSound(), alpha)
+	if err != nil {
+		var we *oracle.WorkerError
+		if errors.As(err, &we) && we.Code == "ORACLE_UNAVAILABLE" {
+			t.Skipf("pyroomacoustics not installed")
+		}
+		t.Fatal(err)
+	}
+
+	dev := (ext.EyringMid - res.EyringMid) / res.EyringMid * 100
+	if math.Abs(dev-0.0707) > 0.002 {
+		t.Errorf("treated RT_mid: core %.6f s, pyroomacoustics %.6f s, deviation %+.4f%%",
+			res.EyringMid, ext.EyringMid, dev)
+	}
+}
+
+func TestStatisticalRejectsOutOfRangeAbsorption(t *testing.T) {
+	c := requireWorker(t)
+	for _, bad := range [][]float64{
+		{0, 0.1, 0.1, 0.1, 0.1, 0.1}, // zero: infinite RT
+		{1, 0.1, 0.1, 0.1, 0.1, 0.1}, // one: ln(0)
+		{0.1, 0.1, 0.1},              // wrong band count
+	} {
+		if _, err := c.ValidateStatistical(context.Background(), 3, 2.7, 2.63, 343, bad); err == nil {
+			t.Errorf("absorption %v was accepted", bad)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-01 14:20:23 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-01 14:41:39 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.
@@ -45,7 +45,7 @@ produced by *different* models -- a statistical RT60 against an image-source
 RT60 -- where a tolerance would measure nothing. They are reported for
 orientation and never gate a batch (ADR 0006).
 
-**1 GOLDEN CHECK(S) FAILING** — 73 gating checks, 72 passing, 1 failing, plus 2 informational reference(s).
+**1 GOLDEN CHECK(S) FAILING** — 76 gating checks, 75 passing, 1 failing, plus 3 informational reference(s).
 
 ## Golden checks
 
@@ -124,6 +124,9 @@ orientation and never gate a batch (ADR 0006).
 | B6 | Mode indices agree, mode for mode | true | true | exact | — | PASS |
 | B6 | Mode classification agrees, mode for mode | true | true | exact | — | PASS |
 | B6 | Worst modal frequency disagreement <br><sub>largest disagreement across all 92 modes</sub> | 0 Hz | 0 Hz | ±1e-06 abs | +0.000% | PASS |
+| B6 | Sabine/Eyring agree with pyroomacoustics, all 12 band-method pairs <br><sub>residual after removing the predicted +0.0707% Sabine-constant bias (pyroomacoustics uses 24·ln(10)/c = 0.161114, the PRD fixes 0.161). What is left is float noise: pyroomacoustics holds the room volume as float32 and derives wall areas from polygon vertices, which floors the agreement at ~1e-6 relative. A real disagreement would not be uniform across every band of both formulas.</sub> | 0 % residual | 0.0001059 % residual | ±0.002 abs | +0.000106 abs | PASS |
+| B6 | Worker's predicted Sabine-constant bias <br><sub>the worker derives the offset independently and the two agree</sub> | 0.0707 % | 0.0706992 % | ±0.002 abs | -0.001% | PASS |
+| B6 | Statistical cross-check is labelled exact, not order-of-magnitude | true | true | exact | — | PASS |
 
 ## Order-of-magnitude references (not pass/fail)
 
@@ -131,5 +134,6 @@ These compare quantities produced by *different physical models*. Per ADR 0006 t
 
 | Batch | Comparison | Reference | Obtained | Note |
 |---|---|---|---|---|
-| B6 | Oracle used | pyroomacoustics or independent | independent | an independent numpy implementation written from the eigenvalue equation — a second implementation in a second language, but not a third-party tool |
-| B6 | Statistical RT60 vs image-source RT60 | not compared | not compared | deliberately omitted: pyroomacoustics derives RT60 from a simulated impulse response and Sabine/Eyring from a diffuse-field assumption. They disagree by design, most visibly with unevenly distributed absorption — exactly the treated case. A tolerance across that gap would measure nothing (ADR 0006). |
+| B6 | Oracle for the modal census | independent | independent | pyroomacoustics exposes image_source_model, measure_rt60 and rt60_theory — nothing modal. The eigenmode cross-check is therefore against the worker's own numpy implementation, written from the eigenvalue equation: a second implementation in a second language, but not a third-party tool. |
+| B6 | Oracle for the statistical cross-check | pyroomacoustics | pyroomacoustics | pyroomacoustics' rt60_theory implements Sabine and Eyring — the same statistical model as internal/stats — so this is a genuine 1:1 third-party check, not an order-of-magnitude reference. |
+| B6 | Statistical RT60 vs image-source RT60 | not compared | not compared | deliberately omitted: pyroomacoustics derives RT60 from a simulated impulse response and Sabine/Eyring from a diffuse-field assumption. They disagree by design, most visibly with unevenly distributed absorption — exactly the treated case. A tolerance across that gap would measure nothing (ADR 0006). The exact cross-check above uses pyroomacoustics' rt60_theory instead, which evaluates the same statistical model. |

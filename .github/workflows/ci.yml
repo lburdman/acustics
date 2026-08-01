@@ -39,7 +39,7 @@ jobs:
           python-version: '3.12'
 
       - name: install worker dependencies
-        run: python -m pip install --quiet numpy
+        run: python -m pip install --quiet numpy pyroomacoustics
 
       - name: validation worker tests
         run: python py-worker/test_worker.py

@@ -7,10 +7,10 @@ seam. It is written so that a worker can be built against it independently of
 this repository, in any language, and so that the Go side can be pointed at a
 worker without either side changing.
 
-`worker.py` in this directory implements the `validate.modal` operation. The
-remaining operations are specified here and deliberately not implemented — the
-Go core computes them in microseconds and moving them out of process would buy
-nothing (ADR 0001).
+`worker.py` in this directory implements `validate.modal`, `validate.statistical`
+and `reference.rt60`. The remaining operations are specified here and
+deliberately not implemented — the Go core computes them in microseconds and
+moving them out of process would buy nothing (ADR 0001).
 
 ## Transport
 
@@ -48,7 +48,8 @@ Every response:
 {
   "op": "<echoed>",
   "requestId": "<echoed>",
-  "worker": {"name": "acustics-py-worker", "version": "1", "oracle": "<see below>"},
+  "worker": {"name": "acustics-py-worker", "version": 2,
+             "oracle": "<what ran>", "oracleAvailable": "<what could have run>"},
   "result": { "...": "operation-specific" },
   "error": {"code": "<CODE>", "message": "<human readable>"}
 }
@@ -56,21 +57,29 @@ Every response:
 
 `result` and `error` are mutually exclusive; exactly one is present.
 
-### `worker.oracle`
+### `worker.oracle` and `worker.oracleAvailable`
 
-Which external implementation actually produced the numbers. This field is
-**required** and must never be guessed, because it decides how much a comparison
-is worth:
+Two separate fields, and they are allowed to differ. This is deliberate; see
+[ADR 0013](../docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md).
 
-| value | meaning |
+| field | meaning |
 |---|---|
-| `pyroomacoustics` | `pyroomacoustics` was importable and was used |
-| `independent` | `pyroomacoustics` was absent; the worker used its own numpy implementation of the closed-form eigenvalue equation |
+| `oracle` | what actually produced **this** result. `null` when no operation ran (a malformed request, an unknown `op`). |
+| `oracleAvailable` | what *could* have been used, i.e. whether `pyroomacoustics` imports. |
 
-An `independent` oracle is still a real cross-check — a second implementation,
-in a second language, written from the equation rather than from the Go source —
-but it is not the third-party check that `pyroomacoustics` provides, and the
-validation report says which one it got.
+Permitted values for both: `pyroomacoustics`, `independent`.
+
+`oracle` must describe the call graph, never the installed package set. In
+particular **`validate.modal` always reports `independent`**, even with
+`pyroomacoustics` installed, because `pyroomacoustics` has no eigenmode API to
+call — its room model offers `image_source_model`, `measure_rt60` and
+`rt60_theory`, and nothing modal. Labelling the modal census `pyroomacoustics`
+because the import succeeded would attach a third-party provenance to a number
+no third party computed.
+
+An `independent` oracle is still a real cross-check — a second implementation, in
+a second language, written from the equation rather than from the Go source — but
+it is not a third-party check, and the validation report says which one it got.
 
 ## Shared types
 
@@ -125,6 +134,51 @@ Response `result`:
 `modes` is sorted ascending by frequency, then by `nx`, `ny`, `nz`. The tie-break
 is required: degenerate modes are exactly equal in a cube, and without a total
 order the two sides cannot be zipped.
+
+### `validate.statistical` — implemented, exact
+
+A **legitimate 1:1 comparison**, unlike `reference.rt60` below.
+`pyroomacoustics.Room.rt60_theory` implements Sabine and Eyring — the *same*
+statistical model the Go core implements, from the same inputs. Requires
+`pyroomacoustics`; returns `ORACLE_UNAVAILABLE` rather than falling back to a
+self-comparison.
+
+The caller supplies the mean absorption the Go core already resolved, so the
+worker never needs the material catalog. Values must lie strictly within (0, 1):
+0 makes the reverberation time unbounded and 1 makes Eyring's logarithm
+undefined.
+
+```json
+{
+  "op": "validate.statistical",
+  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+  "meanAbsorption": [0.02957, 0.023766, 0.029178, 0.026341, 0.023976, 0.031815],
+  "speedOfSoundMps": 343.0
+}
+```
+
+Response `result`:
+
+```json
+{
+  "sabine": [2.5108, "..."], "eyring": [2.4734, "..."],
+  "sabineMid": 2.8228, "eyringMid": 2.7855,
+  "comparability": "exact",
+  "sabineConstant": 0.16111382574885452,
+  "expectedBiasPct": 0.07069...,
+  "note": "..."
+}
+```
+
+**One systematic difference is expected and must not be absorbed into a
+tolerance.** `pyroomacoustics` uses Sabine's constant at full precision,
+`24·ln(10)/c = 0.161114`; the PRD fixes the conventional rounded `0.161`. That
+is a uniform **+0.0707%** bias at c = 343 m/s, reported in `expectedBiasPct` so
+the caller can subtract a predicted figure and assert on the residual rather
+than widening a band until it fits.
+
+The residual floor is ~1.09e-6 relative: `pyroomacoustics` stores room volume as
+float32 and derives wall areas from polygon vertices rather than edge products.
 
 ### `reference.rt60` — implemented, informational only
 
@@ -197,11 +251,13 @@ Responses mirror `engine.AnalysisResponse`, `engine.CompareResponse` and
 | `UNSUPPORTED_OP` | `op` is not implemented by this worker |
 | `INVALID_ROOM` | a dimension is missing, non-positive or not finite |
 | `INVALID_PARAM` | another field is out of range |
-| `ORACLE_UNAVAILABLE` | the requested oracle could not be loaded at all |
+| `ORACLE_UNAVAILABLE` | the operation requires an oracle that is not installed. `validate.statistical` returns this rather than silently falling back to a self-comparison. |
 
 ## Compatibility
 
-`worker.version` is a monotonically increasing integer. A worker must accept
+`worker.version` is a monotonically increasing integer; it is **2** since
+`validate.statistical` and the split `oracle` / `oracleAvailable` fields were
+added. A worker must accept
 unknown request fields and ignore them, so that adding an optional field to the
 Go side does not require a lockstep worker deployment. It must **not** ignore an
 unknown `op`: silently returning an empty result for an operation it does not
