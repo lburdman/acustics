@@ -1,24 +1,24 @@
 {
   "scenario": "carpet+6 panels",
-  "note": "Thin carpet on the floor and 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). The window is still bare glass. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "note": "Thin carpet on the floor and 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). The window is still bare glass. Values assume Sabine's constant at full precision, k = 24*ln(10)/c = 0.161114 at c = 343 m/s, NOT the conventional rounded 0.161 (ADR 0015). Alpha values are unchanged from catalog v1; v2 only ADDS materials (ADR 0014).",
   "catalogVersion": "v2",
   "eyringRT60": [
-    1.473952,
-    0.91567,
-    0.623691,
-    0.544196,
-    0.439131,
-    0.389506
+    1.474994,
+    0.916318,
+    0.624132,
+    0.544581,
+    0.439442,
+    0.389782
   ],
   "sabineRT60": [
-    1.511397,
-    0.953305,
-    0.661561,
-    0.582174,
-    0.477311,
-    0.427819
+    1.512466,
+    0.953979,
+    0.662029,
+    0.582585,
+    0.477648,
+    0.428122
   ],
-  "eyringRTMid": 0.535673,
-  "sabineRTMid": 0.573682,
+  "eyringRTMid": 0.536051,
+  "sabineRTMid": 0.574087,
   "tolerancePct": 5.0
 }

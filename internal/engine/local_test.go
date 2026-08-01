@@ -34,11 +34,11 @@ func TestAnalyzeReproducesTheB2AndB4Goldens(t *testing.T) {
 		t.Fatalf("Analyze: %v", err)
 	}
 
-	if math.Abs(got.RTMid.Eyring-2.783518) > 1e-5 {
-		t.Errorf("RT_mid Eyring = %v, want 2.783518", got.RTMid.Eyring)
+	if math.Abs(got.RTMid.Eyring-2.785486) > 1e-5 {
+		t.Errorf("RT_mid Eyring = %v, want 2.785486", got.RTMid.Eyring)
 	}
-	if math.Abs(got.RT60.Eyring[octave.B125]-2.474283) > 1e-5 {
-		t.Errorf("RT60[125] Eyring = %v, want 2.474283", got.RT60.Eyring[octave.B125])
+	if math.Abs(got.RT60.Eyring[octave.B125]-2.476025) > 1e-5 {
+		t.Errorf("RT60[125] Eyring = %v, want 2.476025", got.RT60.Eyring[octave.B125])
 	}
 	if got.ModeCounts.Total != 92 {
 		t.Errorf("total modes = %d, want 92", got.ModeCounts.Total)
@@ -68,8 +68,8 @@ func TestAnalyzeDerivesSchroederFromTheComputedRTMid(t *testing.T) {
 			got.SchroederHz, want)
 	}
 	// The PRD B4 golden is 722 Hz +/-2% at RT_mid = 2.78. The engine feeds it
-	// the exact computed RT_mid (2.783518) rather than the rounded figure, so
-	// the result is 722.95 Hz — still inside the golden's band.
+	// the exact computed RT_mid (2.785486) rather than the rounded figure, so
+	// the result is 723.2 Hz — still inside the golden's band.
 	if err := golden.RelPct(2).Check(722, got.SchroederHz); err != nil {
 		t.Errorf("Schroeder against the PRD B4 golden: %v", err)
 	}

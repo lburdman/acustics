@@ -19,9 +19,21 @@ import (
 	"github.com/mburdman/acustics/internal/octave"
 )
 
-// sabineCoefficient is the 0.161 in RT60 = 0.161·V/A, the SI form of Sabine's
-// constant (55.3/c with c ≈ 343 m/s).
-const sabineCoefficient = 0.161
+// sabineCoefficient returns the k in RT60 = k·V/A.
+//
+// Sabine's constant is 24·ln(10)/c ≈ 55.262/c, which at the default c = 343 m/s
+// is 0.161114. The conventional textbook rounding to 0.161 — which the PRD
+// fixes — is 0.0707% low in every band; this package uses the exact form.
+//
+// Deriving it from c rather than hard-coding a number has a second effect worth
+// stating: the speed of sound is temperature-dependent, so reverberation time
+// now responds to temperature too. With a fixed constant, supplying a
+// temperature moved the modal frequencies but left RT60 untouched, which is not
+// physical — warmer air both raises the eigenfrequencies and shortens the decay.
+// See ADR 0015.
+func sabineCoefficient(speedOfSoundMps float64) float64 {
+	return 24 * math.Ln10 / speedOfSoundMps
+}
 
 // maxMeanAlpha caps ᾱ so Eyring's ln(1−ᾱ) cannot reach ln(0). PRD §B2.
 const maxMeanAlpha = 0.99
@@ -79,6 +91,12 @@ type Result struct {
 	// CatalogVersion identifies the α values these numbers came from. Without
 	// it a stored result cannot be reproduced (ADR 0004).
 	CatalogVersion string `json:"catalogVersion"`
+
+	// SpeedOfSoundMps and SabineCoefficient are reported so a stored result
+	// carries everything needed to re-derive it: k = 24·ln(10)/c depends on the
+	// room's temperature, so the two travel together (ADR 0015).
+	SpeedOfSoundMps   float64 `json:"speedOfSoundMps"`
+	SabineCoefficient float64 `json:"sabineCoefficient"`
 }
 
 // defaultMaterial is the PRD §B2 table: what an untreated surface is made of.
@@ -112,11 +130,15 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 		return Result{}, err
 	}
 
+	k := sabineCoefficient(g.SpeedOfSound())
+
 	res := Result{
-		VolumeM3:       g.Volume(),
-		TotalAreaM2:    g.TotalArea(),
-		Breakdown:      breakdown,
-		CatalogVersion: cat.Version(),
+		VolumeM3:          g.Volume(),
+		TotalAreaM2:       g.TotalArea(),
+		Breakdown:         breakdown,
+		CatalogVersion:    cat.Version(),
+		SpeedOfSoundMps:   g.SpeedOfSound(),
+		SabineCoefficient: k,
 	}
 
 	for _, patch := range breakdown {
@@ -135,13 +157,13 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 			return Result{}, &NoAbsorptionError{Band: b}
 		}
 
-		// Sabine: RT60 = 0.161·V/A.
-		res.Sabine[b] = sabineCoefficient * res.VolumeM3 / a
+		// Sabine: RT60 = k·V/A.
+		res.Sabine[b] = k * res.VolumeM3 / a
 
-		// Eyring-Norris: RT60 = 0.161·V / (−S·ln(1−ᾱ)).
+		// Eyring-Norris: RT60 = k·V / (−S·ln(1−ᾱ)).
 		abar := math.Min(a/res.TotalAreaM2, maxMeanAlpha)
 		res.MeanAlpha[b] = abar
-		res.Eyring[b] = sabineCoefficient * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
+		res.Eyring[b] = k * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
 	}
 
 	res.SabineMid = res.Sabine.Mid()

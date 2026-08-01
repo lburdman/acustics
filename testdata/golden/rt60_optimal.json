@@ -1,24 +1,24 @@
 {
   "scenario": "optimal",
-  "note": "Carpet on the floor, medium curtain over the window, 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). PRD B2 states RT_mid ~= 0.40 s +/-8%; the treatment as specified yields 0.4477 s (+11.9%). See ADR 0010. Values below are the physically correct ones, held to +/-0.1% as a regression guard. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "note": "Carpet on the floor, medium curtain over the window, 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). PRD B2 states RT_mid ~= 0.40 s +/-8%; the treatment as specified yields 0.4477 s (+11.9%). See ADR 0010. Values below are the physically correct ones, held to +/-0.1% as a regression guard. Values assume Sabine's constant at full precision, k = 24*ln(10)/c = 0.161114 at c = 343 m/s, NOT the conventional rounded 0.161 (ADR 0015). Alpha values are unchanged from catalog v1; v2 only ADDS materials (ADR 0014).",
   "catalogVersion": "v2",
   "eyringRT60": [
-    2.031567,
-    0.88215,
-    0.547172,
-    0.433757,
-    0.362201,
-    0.332677
+    2.033003,
+    0.882773,
+    0.547559,
+    0.434064,
+    0.362457,
+    0.332912
   ],
   "sabineRT60": [
-    2.068926,
-    0.919804,
-    0.585145,
-    0.47195,
-    0.400603,
-    0.371191
+    2.070389,
+    0.920454,
+    0.585559,
+    0.472284,
+    0.400886,
+    0.371453
   ],
-  "eyringRTMid": 0.44771,
-  "sabineRTMid": 0.485899,
+  "eyringRTMid": 0.448027,
+  "sabineRTMid": 0.486243,
   "tolerancePct": 8.0
 }

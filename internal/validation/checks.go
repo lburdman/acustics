@@ -73,7 +73,7 @@ func checkB2(r *golden.Report) {
 	// and for why this is a defect in the PRD rather than in the code.
 	r.NumNote("B2", "RT_mid optimal (Eyring)", 0.40, optimal.EyringMid, golden.RelPct(8), "s",
 		"PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; "+
-			"5.19 m² would be required. See ADR 0010.")
+			"5.20 m² would be required. See ADR 0010.")
 
 	// The invariant is proof-backed, so it is reported as a gating check.
 	invariantHolds := true
@@ -299,9 +299,9 @@ func checkB7(r *golden.Report) {
 	}
 
 	// The same goldens as B2 and B4, now measured through the HTTP boundary.
-	r.NumNote("B7", "RT_mid (Eyring) end to end", 2.783518, got.RTMid.Eyring,
+	r.NumNote("B7", "RT_mid (Eyring) end to end", 2.785486, got.RTMid.Eyring,
 		golden.RelPct(0.01), "s", "must equal the B2 golden after JSON serialisation")
-	r.Num("B7", "RT60[125] (Eyring) end to end", 2.474283, got.RT60.Eyring[octave.B125],
+	r.Num("B7", "RT60[125] (Eyring) end to end", 2.476025, got.RT60.Eyring[octave.B125],
 		golden.RelPct(0.01), "s")
 	r.Int("B7", "Total modes end to end", 92, got.ModeCounts.Total)
 	r.Int("B7", "Modes serialised", 92, len(got.Modes))

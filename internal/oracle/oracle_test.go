@@ -180,10 +180,10 @@ func geomCube(l float64) geom.Room { return geom.Room{Lx: l, Ly: l, Lz: l} }
 // image-source RT60. Before pyroomacoustics was installed the statistical core
 // had no external oracle at all (ADR 0006); this closes that gap.
 //
-// One difference is expected and predicted rather than tolerated: pyroomacoustics
-// uses Sabine's constant at full precision (24·ln(10)/c = 0.161114) while the PRD
-// fixes the conventional rounded 0.161. That is a uniform +0.0707% bias, and the
-// assertion below pins that exact figure rather than widening a band until it fits.
+// Since ADR 0015 both sides use Sabine's constant at full precision,
+// 24·ln(10)/c, so the expected bias is ZERO and any residual is float noise:
+// pyroomacoustics stores room volume as float32 and derives wall areas from
+// polygon vertices, which floors the agreement at ~1e-6 relative.
 func TestExternalOracleAgreesOnSabineAndEyring(t *testing.T) {
 	c := requireWorker(t)
 
@@ -216,7 +216,7 @@ func TestExternalOracleAgreesOnSabineAndEyring(t *testing.T) {
 	// The whole point: the deviation must be the Sabine-constant bias in EVERY
 	// band of BOTH formulas, and nothing else. A real disagreement would not be
 	// this uniform.
-	const wantBiasPct = 0.0707
+	const wantBiasPct = 0.0
 	const slackPct = 0.002
 
 	for i, b := range octave.Bands() {
@@ -230,7 +230,7 @@ func TestExternalOracleAgreesOnSabineAndEyring(t *testing.T) {
 			dev := (cmp.ext_ - cmp.ours) / cmp.ours * 100
 			if math.Abs(dev-wantBiasPct) > slackPct {
 				t.Errorf("band %s %s: core %.6f s, pyroomacoustics %.6f s, deviation %+.4f%% "+
-					"(want %+.4f%% — the Sabine-constant rounding and nothing more)",
+					"(want %+.4f%% — both sides use the same constant, so only float noise should remain)",
 					b, cmp.name, cmp.ours, cmp.ext_, dev, wantBiasPct)
 			}
 		}
@@ -266,7 +266,7 @@ func TestStatisticalAgreementHoldsForATreatedRoom(t *testing.T) {
 	}
 
 	dev := (ext.EyringMid - res.EyringMid) / res.EyringMid * 100
-	if math.Abs(dev-0.0707) > 0.002 {
+	if math.Abs(dev-0.0) > 0.002 {
 		t.Errorf("treated RT_mid: core %.6f s, pyroomacoustics %.6f s, deviation %+.4f%%",
 			res.EyringMid, ext.EyringMid, dev)
 	}

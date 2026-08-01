@@ -69,11 +69,11 @@ func TestGoldenB7AnalyzeReproducesTheCoreNumbers(t *testing.T) {
 	if math.Abs(got.TotalAreaM2-46.182) > 1e-6 {
 		t.Errorf("totalAreaM2 = %v, want 46.182", got.TotalAreaM2)
 	}
-	if math.Abs(got.RTMid.Eyring-2.783518) > 1e-5 {
-		t.Errorf("rtMid.eyring = %v, want 2.783518 (B2 golden)", got.RTMid.Eyring)
+	if math.Abs(got.RTMid.Eyring-2.785486) > 1e-5 {
+		t.Errorf("rtMid.eyring = %v, want 2.785486 (B2 golden)", got.RTMid.Eyring)
 	}
-	if math.Abs(got.RT60.Eyring[0]-2.474283) > 1e-5 {
-		t.Errorf("rt60.eyring[125] = %v, want 2.474283 (B2 golden)", got.RT60.Eyring[0])
+	if math.Abs(got.RT60.Eyring[0]-2.476025) > 1e-5 {
+		t.Errorf("rt60.eyring[125] = %v, want 2.476025 (B2 golden)", got.RT60.Eyring[0])
 	}
 	if got.ModeCounts.Total != 92 || got.ModeCounts.Axial != 13 ||
 		got.ModeCounts.Tangential != 42 || got.ModeCounts.Oblique != 37 {
@@ -125,8 +125,8 @@ func TestAnalyzeAppliesAssignments(t *testing.T) {
 	  ]
 	}`
 	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", body))
-	if math.Abs(got.RTMid.Eyring-0.44771) > 1e-4 {
-		t.Fatalf("rtMid.eyring = %v, want 0.44771 (the B2 optimal scenario)", got.RTMid.Eyring)
+	if math.Abs(got.RTMid.Eyring-0.448027) > 1e-4 {
+		t.Fatalf("rtMid.eyring = %v, want 0.448027 (the B2 optimal scenario)", got.RTMid.Eyring)
 	}
 }
 
@@ -297,8 +297,8 @@ func TestCompareReturnsATable(t *testing.T) {
 	if got.Rows[0].Scenario != "no treatment" {
 		t.Errorf("row 0 is %q, want %q", got.Rows[0].Scenario, "no treatment")
 	}
-	if math.Abs(got.Rows[0].EyringMid-2.783518) > 1e-5 {
-		t.Errorf("untreated rtMid = %v, want 2.783518", got.Rows[0].EyringMid)
+	if math.Abs(got.Rows[0].EyringMid-2.785486) > 1e-5 {
+		t.Errorf("untreated rtMid = %v, want 2.785486", got.Rows[0].EyringMid)
 	}
 	if got.Rows[1].EyringMid >= got.Rows[0].EyringMid {
 		t.Error("adding carpet did not shorten the decay")

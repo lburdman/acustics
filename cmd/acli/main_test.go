@@ -20,8 +20,8 @@ func TestReferenceRoomOutputCarriesTheGeometryAndBothMethods(t *testing.T) {
 		"46.182",             // S_total
 		"Catalog v2",         // pinned catalog (ADR 0004)
 		"Sabine", "Eyring",
-		"2.784", // RT_mid Eyring, the PRD B2 golden
-		"2.821", // RT_mid Sabine
+		"2.785", // RT_mid Eyring, the PRD B2 golden
+		"2.823", // RT_mid Sabine
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output is missing %q:\n%s", want, got)

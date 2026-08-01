@@ -1,24 +1,24 @@
 {
   "scenario": "untreated",
-  "note": "PRD 8 reference room with no acoustic treatment; every surface on its default material. PRD B2 states RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s at +/-5%. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "note": "PRD 8 reference room with no acoustic treatment; every surface on its default material. PRD B2 states RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s at +/-5%. Values assume Sabine's constant at full precision, k = 24*ln(10)/c = 0.161114 at c = 343 m/s, NOT the conventional rounded 0.161 (ADR 0015). Alpha values are unchanged from catalog v1; v2 only ADDS materials (ADR 0014).",
   "catalogVersion": "v2",
   "eyringRT60": [
-    2.474275,
-    3.087577,
-    2.508015,
-    2.782226,
-    3.060313,
-    2.296964
+    2.476025,
+    3.08976,
+    2.509788,
+    2.784193,
+    3.062477,
+    2.298588
   ],
   "sabineRT60": [
-    2.511594,
-    3.124859,
-    2.545331,
-    2.819525,
-    3.097597,
-    2.334297
+    2.51337,
+    3.127068,
+    2.547131,
+    2.821518,
+    3.099787,
+    2.335948
   ],
-  "eyringRTMid": 2.783518,
-  "sabineRTMid": 2.820818,
+  "eyringRTMid": 2.785486,
+  "sabineRTMid": 2.822812,
   "tolerancePct": 5.0
 }

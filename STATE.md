@@ -33,8 +33,8 @@ informational references. Full obtained-versus-expected ledger in
 
 Both critical batches are clean:
 
-- **B2** — untreated RT_mid 2.7835 s against the PRD's 2.78 (+0.13%);
-  RT60[125] 2.4743 s against 2.47 (+0.17%); `RT_Eyring ≤ RT_Sabine` holds in
+- **B2** — untreated RT_mid 2.7855 s against the PRD's 2.78 (+0.20%);
+  RT60[125] 2.4760 s against 2.47 (+0.24%); `RT_Eyring ≤ RT_Sabine` holds in
   every band of every scenario tested.
 - **B4** — 92 modes = 13 axial / 42 tangential / 37 oblique, exact. Axials at
   57.1667 / 63.5185 / 65.2091 Hz against goldens of 57.17 / 63.52 / 65.21
@@ -46,8 +46,8 @@ Both critical batches are clean:
 ### 1. B2 optimal-configuration golden — the PRD's expected value is unreachable
 
 PRD §B2 states `RT_mid ≈ 0.40 s ±8%` for the optimal configuration. The
-treatment the PRD itself specifies yields **0.4477 s**, **+11.93%** away and
-outside the band. Reaching 0.40 s would need 5.19 m² of mineral wool rather than
+treatment the PRD itself specifies yields **0.448027 s**, **+12.007%** away and
+outside the band. Reaching 0.40 s would need 5.20 m² of mineral wool rather than
 the specified 4.33 m².
 
 Every other golden in the PRD reproduces exactly — including the untreated case
@@ -115,6 +115,19 @@ The goldens' fixtures now record `catalogVersion: "v2"` with the same values as
 before. Provenance for all 46 is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOURCES.md).
 [ADR 0014](docs/adr/0014-catalog-v2-researched-materials.md).
 
+### 8. Sabine's constant is the exact 24·ln(10)/c, not the rounded 0.161
+
+PRD §B2 writes `0.161·V/A`. That is a rounded physical constant, 0.0707% low,
+and the rounding also meant temperature moved the eigenfrequencies while leaving
+RT60 untouched — the two halves of the model disagreed about what temperature
+does. The coefficient is now derived from c, giving exactly 0.161114 at the
+default 343 m/s.
+
+Every RT60 rose by +0.0707%; all goldens were recomputed. The PRD's own ±5%
+tolerances are two orders of magnitude wider than the correction, so every stated
+golden still passes, and the agreement with pyroomacoustics became exact.
+[ADR 0015](docs/adr/0015-sabine-constant-at-full-precision.md).
+
 ## Not done, by design
 
 - **Air absorption (the `4mV` term)** — a declared physical assumption of the
@@ -140,5 +153,5 @@ before. Provenance for all 46 is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOU
   [`docs/TDD_EVIDENCE.md`](docs/TDD_EVIDENCE.md).
 - Architectural decisions were logged as ADRs at the moment they were taken, not
   reconstructed at the end: 0001–0007 in B0, 0008 in B1, 0009 and 0010 in B2,
-  0011 in B4, 0012 in B5, then 0013 (pyroomacoustics) and 0014 (catalog v2)
-  afterwards.
+  0011 in B4, 0012 in B5, then 0013 (pyroomacoustics), 0014 (catalog v2) and
+  0015 (Sabine constant) afterwards.

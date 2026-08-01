@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted. Extends [0006](0006-validation-strategy.md).
+Accepted. Extends [0006](0006-validation-strategy.md). The +0.0707% bias
+described below was **eliminated** by
+[0015](0015-sabine-constant-at-full-precision.md), which adopted Sabine's
+constant at full precision on this side too; the expected bias is now zero and
+the residual is float noise alone.
 
 ## Context
 

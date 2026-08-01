@@ -123,7 +123,7 @@ func checkB6(r *golden.Report) {
 //
 // It is asserted as a prediction, not absorbed into a tolerance. A real
 // disagreement would not be identical in every band of both formulas.
-const expectedSabineBiasPct = 0.0707
+const expectedSabineBiasPct = 0.0
 
 // checkStatisticalOracle cross-checks Sabine and Eyring against
 // pyroomacoustics. This is an EXACT comparison — both sides evaluate the same
@@ -178,12 +178,11 @@ func checkStatisticalOracle(r *golden.Report, client oracle.Client) {
 
 	r.NumNote("B6", "Sabine/Eyring agree with pyroomacoustics, all 12 band-method pairs",
 		0.0, worst, golden.Abs(0.002), "% residual",
-		fmt.Sprintf("residual after removing the predicted %+.4f%% Sabine-constant bias "+
-			"(pyroomacoustics uses 24·ln(10)/c = %.6f, the PRD fixes 0.161). What is left is "+
+		fmt.Sprintf("both sides now use Sabine's constant at full precision "+
+			"(24·ln(10)/c = %.6f), so the expected bias is %+.4f%% and what remains is pure "+
 			"float noise: pyroomacoustics holds the room volume as float32 and derives wall "+
-			"areas from polygon vertices, which floors the agreement at ~1e-6 relative. A real "+
-			"disagreement would not be uniform across every band of both formulas.",
-			expectedSabineBiasPct, ext.SabineConstant))
+			"areas from polygon vertices, flooring the agreement at ~1e-6 relative (ADR 0015).",
+			ext.SabineConstant, expectedSabineBiasPct))
 
 	r.NumNote("B6", "Worker's predicted Sabine-constant bias",
 		expectedSabineBiasPct, ext.ExpectedBiasPct, golden.Abs(0.002), "%",

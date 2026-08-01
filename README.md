@@ -47,8 +47,8 @@ $ make rt
 Room 3.00 x 2.70 x 2.63 m   V = 21.303 m3   S = 46.182 m2
 
 band     125    250    500     1k     2k     4k    RT_mid
-Sabine  2.51   3.12   2.55   2.82   3.10   2.33     2.821 s
-Eyring  2.47   3.09   2.51   2.78   3.06   2.30     2.784 s
+Sabine  2.51   3.13   2.55   2.82   3.10   2.33     2.823 s
+Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 ```
 
 ## Layout
@@ -91,7 +91,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0014 were added as the decisions were made, not
+   first line of code; 0007–0015 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.

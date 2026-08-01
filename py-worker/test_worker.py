@@ -233,7 +233,7 @@ class TestStatisticalOracle(unittest.TestCase):
             self.assertAlmostEqual(got["sabine"][i], want_sabine, delta=1e-5 * want_sabine)
             self.assertAlmostEqual(got["eyring"][i], want_eyring, delta=1e-5 * want_eyring)
 
-        self.assertAlmostEqual(got["expectedBiasPct"], 0.0707, places=3)
+        self.assertAlmostEqual(got["expectedBiasPct"], 0.0, places=6)
 
     def test_eyring_is_never_longer_than_sabine(self):
         got = call({"op": "validate.statistical", "room": ROOM,

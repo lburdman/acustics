@@ -229,13 +229,52 @@ func TestBreakdownAreasAlwaysSumToTotalArea(t *testing.T) {
 
 // --- the formulas themselves -----------------------------------------------
 
-func TestSabineIsPointOneSixOneVOverA(t *testing.T) {
+// RT60 = k·V/A with k = 24·ln(10)/c, Sabine's constant at full precision
+// (0.161114 at c = 343), not the conventional rounded 0.161 (ADR 0015).
+func TestSabineIsKVOverA(t *testing.T) {
 	res := compute(t, stats.Plan{})
+	k := 24 * math.Ln10 / res.SpeedOfSoundMps
+	if math.Abs(res.SabineCoefficient-k) > 1e-15 {
+		t.Fatalf("SabineCoefficient = %v, want 24*ln(10)/c = %v", res.SabineCoefficient, k)
+	}
+	if math.Abs(k-0.161114) > 5e-7 {
+		t.Errorf("at the default c the constant is %v, want 0.161114", k)
+	}
 	for _, b := range octave.Bands() {
-		want := 0.161 * res.VolumeM3 / res.AbsorptionArea[b]
+		want := k * res.VolumeM3 / res.AbsorptionArea[b]
 		if math.Abs(res.Sabine[b]-want) > 1e-12 {
-			t.Errorf("band %s: Sabine = %v, want 0.161*V/A = %v", b, res.Sabine[b], want)
+			t.Errorf("band %s: Sabine = %v, want k*V/A = %v", b, res.Sabine[b], want)
 		}
+	}
+}
+
+// The constant is derived from c, so a warmer room decays faster as well as
+// resonating higher. With a hard-coded constant, temperature moved the modal
+// frequencies but left RT60 untouched, which is not physical (ADR 0015).
+func TestReverberationRespondsToTemperature(t *testing.T) {
+	room := reference.Room()
+	room.TemperatureC = geom.Temp(30)
+	warm, err := geom.New(room, reference.Apertures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hot, err := stats.Compute(warm, stats.Plan{}, material.Catalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := compute(t, stats.Plan{})
+
+	if hot.SpeedOfSoundMps <= base.SpeedOfSoundMps {
+		t.Fatalf("30 C gives c = %v, want more than the default %v", hot.SpeedOfSoundMps, base.SpeedOfSoundMps)
+	}
+	if hot.EyringMid >= base.EyringMid {
+		t.Errorf("warmer air gave RT_mid %v, want less than %v: sound travels faster, so it "+
+			"strikes absorbing surfaces more often per second", hot.EyringMid, base.EyringMid)
+	}
+	// k = 24*ln(10)/c, so the ratio of decays is exactly the inverse ratio of c.
+	want := base.EyringMid * base.SpeedOfSoundMps / hot.SpeedOfSoundMps
+	if math.Abs(hot.EyringMid-want) > 1e-12 {
+		t.Errorf("RT_mid = %v, want %v (exactly inverse in c)", hot.EyringMid, want)
 	}
 }
 
@@ -243,7 +282,7 @@ func TestEyringUsesTheLogarithmOfOneMinusMeanAlpha(t *testing.T) {
 	res := compute(t, stats.Plan{})
 	for _, b := range octave.Bands() {
 		abar := res.AbsorptionArea[b] / res.TotalAreaM2
-		want := 0.161 * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
+		want := res.SabineCoefficient * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
 		if math.Abs(res.Eyring[b]-want) > 1e-12 {
 			t.Errorf("band %s: Eyring = %v, want %v", b, res.Eyring[b], want)
 		}
@@ -449,8 +488,8 @@ func TestGoldenB2OptimalConfiguration(t *testing.T) {
 	// re-examined rather than silently re-baselined.
 	const prdExpected, prdTolerancePct = 0.40, 8.0
 	dev := golden.DeviationPct(prdExpected, res.EyringMid)
-	if math.Abs(dev-11.925) > 0.5 {
-		t.Errorf("deviation from the PRD's 0.40 s is now %+.3f%%, was +11.925%%; "+
+	if math.Abs(dev-12.007) > 0.5 {
+		t.Errorf("deviation from the PRD's 0.40 s is now %+.3f%%, was +12.007%%; "+
 			"ADR 0010 documents the original discrepancy and must be revisited", dev)
 	}
 	if golden.RelPct(prdTolerancePct).Holds(prdExpected, res.EyringMid) {

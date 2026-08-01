@@ -248,12 +248,12 @@ def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str
         "eyringMid": mid(eyring),
         "comparability": "exact",
         "sabineConstant": 24 * math.log(10) / c,
-        "expectedBiasPct": (24 * math.log(10) / c) / 0.161 * 100 - 100,
+        "expectedBiasPct": 0.0,
         "note": (
-            "Same physical model as the Go core, so this is a 1:1 check. The only "
-            "expected difference is Sabine's constant: pyroomacoustics uses "
-            "24*ln(10)/c while the PRD fixes the rounded 0.161, a uniform "
-            "+0.0707% bias at c = 343 m/s."
+            "Same physical model as the Go core, and since ADR 0015 both sides use "
+            "Sabine's constant at full precision, 24*ln(10)/c. The expected bias is "
+            "therefore zero; any residual is float noise (pyroomacoustics stores room "
+            "volume as float32)."
         ),
     }, ORACLE_PRA
 

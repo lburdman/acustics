@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-01 14:59:34 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-01 15:10:40 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.
@@ -61,16 +61,16 @@ orientation and never gate a batch (ADR 0006).
 | B1 | Materials in the frozen v1 reference | 7 | 7 | exact | — | PASS |
 | B1 | Catalog version is the pinned default | true | true | exact | — | PASS |
 | B1 | v2 carries every v1 coefficient unchanged | true | true | exact | — | PASS |
-| B2 | RT_mid untreated (Eyring) | 2.78 s | 2.78352 s | ±5% | +0.127% | PASS |
-| B2 | RT60[125] untreated (Eyring) | 2.47 s | 2.47428 s | ±5% | +0.173% | PASS |
-| B2 | RT_mid optimal (Eyring) <br><sub>PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; 5.19 m² would be required. See ADR 0010.</sub> | 0.4 s | 0.44771 s | ±8% | +11.928% | **FAIL** |
+| B2 | RT_mid untreated (Eyring) | 2.78 s | 2.78549 s | ±5% | +0.197% | PASS |
+| B2 | RT60[125] untreated (Eyring) | 2.47 s | 2.47602 s | ±5% | +0.244% | PASS |
+| B2 | RT_mid optimal (Eyring) <br><sub>PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; 5.20 m² would be required. See ADR 0010.</sub> | 0.4 s | 0.448027 s | ±8% | +12.007% | **FAIL** |
 | B2 | Eyring ≤ Sabine in every band, every scenario | true | true | exact | — | PASS |
 | B2 | Results carry the pinned catalog version | true | true | exact | — | PASS |
 | B3 | Scenarios tabulated | 3 | 3 | exact | — | PASS |
 | B3 | RT_mid decreases monotonically with treatment | true | true | exact | — | PASS |
-| B3 | RT_mid (no treatment, Eyring) | 2.78352 s | 2.78352 s | ±0.1% | +0.000% | PASS |
-| B3 | RT_mid (carpet + 6 panels, Eyring) | 0.535673 s | 0.535673 s | ±0.1% | -0.000% | PASS |
-| B3 | RT_mid (optimal, Eyring) | 0.44771 s | 0.44771 s | ±0.1% | +0.000% | PASS |
+| B3 | RT_mid (no treatment, Eyring) | 2.78549 s | 2.78549 s | ±0.1% | +0.000% | PASS |
+| B3 | RT_mid (carpet + 6 panels, Eyring) | 0.536051 s | 0.536051 s | ±0.1% | +0.000% | PASS |
+| B3 | RT_mid (optimal, Eyring) | 0.448027 s | 0.448027 s | ±0.1% | -0.000% | PASS |
 | B4 | Total modes ≤ 300 Hz | 92 | 92 | exact | — | PASS |
 | B4 | Axial modes | 13 | 13 | exact | — | PASS |
 | B4 | Tangential modes | 42 | 42 | exact | — | PASS |
@@ -101,8 +101,8 @@ orientation and never gate a batch (ADR 0006).
 | B5 | Nodal plane is flagged rather than rescaled away | true | true | exact | — | PASS |
 | B5 | Mode (0,0,1) amplitude at z = Lz/3 <br><sub>exactly cos(π/3); any per-field rescaling would report 1.0 (ADR 0012)</sub> | 0.5 | 0.5 | ±1e-12 abs | +0.000% | PASS |
 | B7 | POST /api/analyze status | 200 | 200 | exact | — | PASS |
-| B7 | RT_mid (Eyring) end to end <br><sub>must equal the B2 golden after JSON serialisation</sub> | 2.78352 s | 2.78352 s | ±0.01% | +0.000% | PASS |
-| B7 | RT60[125] (Eyring) end to end | 2.47428 s | 2.47428 s | ±0.01% | -0.000% | PASS |
+| B7 | RT_mid (Eyring) end to end <br><sub>must equal the B2 golden after JSON serialisation</sub> | 2.78549 s | 2.78549 s | ±0.01% | +0.000% | PASS |
+| B7 | RT60[125] (Eyring) end to end | 2.47602 s | 2.47602 s | ±0.01% | -0.000% | PASS |
 | B7 | Total modes end to end | 92 | 92 | exact | — | PASS |
 | B7 | Modes serialised | 92 | 92 | exact | — | PASS |
 | B7 | Volume end to end | 21.303 m³ | 21.303 m³ | ±0.01% | +0.000% | PASS |
@@ -126,8 +126,8 @@ orientation and never gate a batch (ADR 0006).
 | B6 | Mode indices agree, mode for mode | true | true | exact | — | PASS |
 | B6 | Mode classification agrees, mode for mode | true | true | exact | — | PASS |
 | B6 | Worst modal frequency disagreement <br><sub>largest disagreement across all 92 modes</sub> | 0 Hz | 0 Hz | ±1e-06 abs | +0.000% | PASS |
-| B6 | Sabine/Eyring agree with pyroomacoustics, all 12 band-method pairs <br><sub>residual after removing the predicted +0.0707% Sabine-constant bias (pyroomacoustics uses 24·ln(10)/c = 0.161114, the PRD fixes 0.161). What is left is float noise: pyroomacoustics holds the room volume as float32 and derives wall areas from polygon vertices, which floors the agreement at ~1e-6 relative. A real disagreement would not be uniform across every band of both formulas.</sub> | 0 % residual | 0.0001059 % residual | ±0.002 abs | +0.000106 abs | PASS |
-| B6 | Worker's predicted Sabine-constant bias <br><sub>the worker derives the offset independently and the two agree</sub> | 0.0707 % | 0.0706992 % | ±0.002 abs | -0.001% | PASS |
+| B6 | Sabine/Eyring agree with pyroomacoustics, all 12 band-method pairs <br><sub>both sides now use Sabine's constant at full precision (24·ln(10)/c = 0.161114), so the expected bias is +0.0000% and what remains is pure float noise: pyroomacoustics holds the room volume as float32 and derives wall areas from polygon vertices, flooring the agreement at ~1e-6 relative (ADR 0015).</sub> | 0 % residual | 0.000106601 % residual | ±0.002 abs | +0.000107 abs | PASS |
+| B6 | Worker's predicted Sabine-constant bias <br><sub>the worker derives the offset independently and the two agree</sub> | 0 % | 0 % | ±0.002 abs | +0.000% | PASS |
 | B6 | Statistical cross-check is labelled exact, not order-of-magnitude | true | true | exact | — | PASS |
 
 ## Order-of-magnitude references (not pass/fail)
