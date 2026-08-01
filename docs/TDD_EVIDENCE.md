@@ -144,3 +144,39 @@ Golden check (B3): RT_mid decreases monotonically across no treatment (2.7835 s)
 -> carpet + 6 panels (0.5357 s) -> optimal (0.4477 s), by both methods and in
 every band. Each row is asserted equal to the standalone stats.Compute result,
 so the comparator cannot drift into a second calculation path.
+
+---
+
+## B4 — modal core
+
+### RED
+
+```
+$ go test ./internal/modal/
+github.com/mburdman/acustics/internal/modal: no non-test Go files in .../internal/modal
+FAIL	github.com/mburdman/acustics/internal/modal [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/modal/
+ok  	github.com/mburdman/acustics/internal/modal	0.728s
+```
+
+Golden checks (B4), all PASS:
+
+| check | expected | obtained |
+|---|---|---|
+| total modes <= 300 Hz | 92 | 92 |
+| axial / tangential / oblique | 13 / 42 / 37 | 13 / 42 / 37 |
+| first axial X (1,0,0) | 57.17 Hz | 57.1667 Hz |
+| first axial Y (0,1,0) | 63.52 Hz | 63.5185 Hz |
+| first axial Z (0,0,1) | 65.21 Hz | 65.2091 Hz |
+| tangential (1,1,0) | 85.46 Hz | 85.4554 Hz |
+| oblique (1,1,1) | 107.49 Hz | 107.4935 Hz |
+| Y/Z overlap flagged (gating) | yes | yes, 2.6616% apart |
+| Schroeder at RT_mid 0.40 | 274 Hz | 274.056 Hz |
+| Schroeder at RT_mid 2.78 | 722 Hz | 722.490 Hz |
+
+Every mode frequency is within 0.001 Hz of the +/-0.1 Hz golden.

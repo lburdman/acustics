@@ -11,7 +11,7 @@ is not `DONE`.
 | B0 | Scaffold, harness, fixtures, repo hygiene | DONE | 6d91772 | harness + reporter tested; ADRs 0001–0007; CI green |
 | B1 | Geometry and material catalog | DONE | b9811d5 | goldens PASS (max dev 0.008%); ADR 0008 aperture kind |
 | B2 | Statistical core (Sabine + Eyring) | DONE | 080b993 | untreated goldens PASS; optimal golden FAIL by design — see ADR 0010 |
-| B3 | Multi-scenario comparator | TODO | — | |
+| B3 | Multi-scenario comparator | DONE | a6d8b45 | monotonic ordering PASS; rows equal standalone stats.Compute |
 | B4 | Modal core | TODO | — | critical |
 | B5 | Modal pressure field | TODO | — | |
 | B6 | Validation worker (Python) | TODO | — | deferrable |

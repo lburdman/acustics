@@ -1,10 +1,14 @@
 package validation
 
 import (
+	"fmt"
+	"math"
+
 	"github.com/mburdman/acustics/internal/compare"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/golden"
 	"github.com/mburdman/acustics/internal/material"
+	"github.com/mburdman/acustics/internal/modal"
 	"github.com/mburdman/acustics/internal/octave"
 	"github.com/mburdman/acustics/internal/reference"
 	"github.com/mburdman/acustics/internal/stats"
@@ -126,6 +130,68 @@ func checkB3(r *golden.Report) {
 	}
 }
 
-func checkB4(r *golden.Report) {}
+// checkB4 — PRD B4: modal enumeration, classification, overlaps, Schröder.
+func checkB4(r *golden.Report) {
+	var want golden.ModalFixture
+	if err := golden.Unmarshal("modal_reference_room.json", &want); err != nil {
+		r.Bool("B4", "modal fixture loads", true, false)
+		return
+	}
+
+	a, err := modal.Analyze(reference.Room(), modal.Options{FMaxHz: want.FMaxHz})
+	if err != nil {
+		r.Bool("B4", "modal analysis computes", true, false)
+		return
+	}
+
+	r.Int("B4", "Total modes ≤ 300 Hz", want.TotalModes, a.Counts.Total)
+	r.Int("B4", "Axial modes", want.AxialModes, a.Counts.Axial)
+	r.Int("B4", "Tangential modes", want.TangentialModes, a.Counts.Tangential)
+	r.Int("B4", "Oblique modes", want.ObliqueModes, a.Counts.Oblique)
+
+	// First axials and the two modes the PRD names explicitly, at ±0.1 Hz.
+	tol := golden.Abs(want.ToleranceHz)
+	for i, w := range want.FirstModes {
+		if i >= len(a.Modes) {
+			break
+		}
+		label := fmt.Sprintf("Mode (%d,%d,%d) %s", w.NX, w.NY, w.NZ, w.Type)
+		r.Num("B4", label, w.FreqHz, a.Modes[i].FreqHz, tol, "Hz")
+	}
+
+	// The batch's own gating check: PRD B4 states that if the Y/Z axial pair is
+	// not flagged, the batch is not done.
+	flagged := false
+	var deltaPct float64
+	for _, o := range a.Overlaps {
+		if math.Abs(o.A.FreqHz-want.ExpectedOverlap.AFreqHz) < 0.01 &&
+			math.Abs(o.B.FreqHz-want.ExpectedOverlap.BFreqHz) < 0.01 {
+			flagged, deltaPct = true, o.DeltaPct
+			break
+		}
+	}
+	r.Bool("B4", "Y/Z axial pair flagged as an overlap (PRD B4 gating check)", true, flagged)
+	if flagged {
+		r.NumNote("B4", "Y/Z axial separation", want.ExpectedOverlap.DeltaPct, deltaPct,
+			golden.RelPct(1), "%",
+			"63.52 Hz and 65.21 Hz — the near-equal Ly and Lz of the reference room")
+	}
+
+	// Schröder, ±2%.
+	v := reference.Room().Volume()
+	for _, c := range want.Schroeder {
+		r.Num("B4", fmt.Sprintf("Schröder frequency at RT_mid = %.2f s", c.RTMid),
+			c.FreqHz, modal.SchroederHz(c.RTMid, v), golden.RelPct(2), "Hz")
+	}
+
+	// Proportion criteria. The reference room is near-cubic, so both must fail:
+	// a pass here would mean the criteria are not discriminating.
+	r.NumNote("B4", "Room ratio r₃ (normalised to the smallest dimension)",
+		3.0/2.63, a.Proportion.Ratios[2], golden.RelPct(0.1), "",
+		"the room is 1 : 1.027 : 1.141, i.e. nearly cubic")
+	r.Bool("B4", "Bolt check rejects the near-cubic reference room", false, a.Proportion.BoltOK)
+	r.Bool("B4", "Bonello check rejects the reference room's modal distribution",
+		false, a.Proportion.BonelloOK)
+}
 func checkB5(r *golden.Report) {}
 func checkB7(r *golden.Report) {}

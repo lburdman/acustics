@@ -1,0 +1,97 @@
+{
+  "note": "PRD B4 golden for the reference room 3.0 x 2.7 x 2.63 m at c = 343 m/s. Derived to match amroc's model (https://amcoustics.com/tools/amroc); amroc has no API so the cross-check against it is an optional manual task, per PRD 6.",
+  "speedOfSoundMps": 343.0,
+  "fMaxHz": 300.0,
+  "totalModes": 92,
+  "axialModes": 13,
+  "tangentialModes": 42,
+  "obliqueModes": 37,
+  "firstModes": [
+    {
+      "nx": 1,
+      "ny": 0,
+      "nz": 0,
+      "freqHz": 57.1667,
+      "type": "AXIAL"
+    },
+    {
+      "nx": 0,
+      "ny": 1,
+      "nz": 0,
+      "freqHz": 63.5185,
+      "type": "AXIAL"
+    },
+    {
+      "nx": 0,
+      "ny": 0,
+      "nz": 1,
+      "freqHz": 65.2091,
+      "type": "AXIAL"
+    },
+    {
+      "nx": 1,
+      "ny": 1,
+      "nz": 0,
+      "freqHz": 85.4554,
+      "type": "TANGENTIAL"
+    },
+    {
+      "nx": 1,
+      "ny": 0,
+      "nz": 1,
+      "freqHz": 86.7194,
+      "type": "TANGENTIAL"
+    },
+    {
+      "nx": 0,
+      "ny": 1,
+      "nz": 1,
+      "freqHz": 91.032,
+      "type": "TANGENTIAL"
+    },
+    {
+      "nx": 1,
+      "ny": 1,
+      "nz": 1,
+      "freqHz": 107.4935,
+      "type": "OBLIQUE"
+    },
+    {
+      "nx": 2,
+      "ny": 0,
+      "nz": 0,
+      "freqHz": 114.3333,
+      "type": "AXIAL"
+    },
+    {
+      "nx": 0,
+      "ny": 2,
+      "nz": 0,
+      "freqHz": 127.037,
+      "type": "AXIAL"
+    },
+    {
+      "nx": 0,
+      "ny": 0,
+      "nz": 2,
+      "freqHz": 130.4183,
+      "type": "AXIAL"
+    }
+  ],
+  "toleranceHz": 0.1,
+  "expectedOverlap": {
+    "aFreqHz": 63.5185,
+    "bFreqHz": 65.2091,
+    "deltaPct": 2.6616
+  },
+  "schroeder": [
+    {
+      "rtMid": 0.4,
+      "freqHz": 274.0
+    },
+    {
+      "rtMid": 2.78,
+      "freqHz": 722.0
+    }
+  ]
+}
