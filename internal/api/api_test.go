@@ -1,0 +1,395 @@
+package api_test
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mburdman/acustics/internal/api"
+	"github.com/mburdman/acustics/internal/engine"
+)
+
+func server(t *testing.T) http.Handler {
+	t.Helper()
+	return api.NewServer(engine.NewLocal())
+}
+
+func post(t *testing.T, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server(t).ServeHTTP(rec, req)
+	return rec
+}
+
+func get(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	server(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var out T
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, rec.Body.String())
+	}
+	return out
+}
+
+// referenceBody is the PRD §8 room as an /api/analyze request.
+const referenceBody = `{
+  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+  "apertures": [
+    {"kind": "DOOR",   "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A"},
+    {"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B"}
+  ],
+  "assignments": []
+}`
+
+// --- POST /api/analyze -----------------------------------------------------
+
+// PRD B7 golden: analyze must return the same numbers as B2 and B4,
+// end to end.
+func TestGoldenB7AnalyzeReproducesTheCoreNumbers(t *testing.T) {
+	rec := post(t, "/api/analyze", referenceBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+	}
+	got := decode[api.AnalysisResponse](t, rec)
+
+	if math.Abs(got.VolumeM3-21.303) > 1e-6 {
+		t.Errorf("volumeM3 = %v, want 21.303", got.VolumeM3)
+	}
+	if math.Abs(got.TotalAreaM2-46.182) > 1e-6 {
+		t.Errorf("totalAreaM2 = %v, want 46.182", got.TotalAreaM2)
+	}
+	if math.Abs(got.RTMid.Eyring-2.783518) > 1e-5 {
+		t.Errorf("rtMid.eyring = %v, want 2.783518 (B2 golden)", got.RTMid.Eyring)
+	}
+	if math.Abs(got.RT60.Eyring[0]-2.474283) > 1e-5 {
+		t.Errorf("rt60.eyring[125] = %v, want 2.474283 (B2 golden)", got.RT60.Eyring[0])
+	}
+	if got.ModeCounts.Total != 92 || got.ModeCounts.Axial != 13 ||
+		got.ModeCounts.Tangential != 42 || got.ModeCounts.Oblique != 37 {
+		t.Errorf("mode census = %+v, want 92 = 13/42/37 (B4 golden)", got.ModeCounts)
+	}
+	if len(got.Modes) != 92 {
+		t.Errorf("got %d modes, want 92", len(got.Modes))
+	}
+	if math.Abs(got.Modes[0].FreqHz-57.1667) > 0.1 {
+		t.Errorf("first mode at %v Hz, want 57.17 (B4 golden)", got.Modes[0].FreqHz)
+	}
+	if got.SchroederHz < 700 || got.SchroederHz > 740 {
+		t.Errorf("schroederHz = %v, want ~722 (B4 golden)", got.SchroederHz)
+	}
+	if got.CatalogVersion != "v1" {
+		t.Errorf("catalogVersion = %q, want %q", got.CatalogVersion, "v1")
+	}
+}
+
+// The Y/Z overlap is the PRD's gating modal check; it must survive to the wire.
+func TestAnalyzeReportsTheYZOverlap(t *testing.T) {
+	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", referenceBody))
+	found := false
+	for _, o := range got.Overlaps {
+		if math.Abs(o.A.FreqHz-63.5185) < 0.01 && math.Abs(o.B.FreqHz-65.2091) < 0.01 {
+			found = true
+			if math.Abs(o.DeltaPct-2.6616) > 0.01 {
+				t.Errorf("deltaPct = %v, want 2.6616", o.DeltaPct)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the Y/Z axial overlap did not survive serialisation")
+	}
+}
+
+func TestAnalyzeAppliesAssignments(t *testing.T) {
+	body := `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "DOOR",   "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A"},
+	    {"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B"}
+	  ],
+	  "assignments": [
+	    {"surface": "FLOOR",   "materialId": "carpet_thin"},
+	    {"surface": "CEILING", "materialId": "mineralwool_panel_50", "areaM2": 2.5},
+	    {"surface": "WALL_C",  "materialId": "mineralwool_panel_50", "areaM2": 1.83},
+	    {"surface": "WINDOW",  "materialId": "curtain_medium"}
+	  ]
+	}`
+	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", body))
+	if math.Abs(got.RTMid.Eyring-0.44771) > 1e-4 {
+		t.Fatalf("rtMid.eyring = %v, want 0.44771 (the B2 optimal scenario)", got.RTMid.Eyring)
+	}
+}
+
+func TestAnalyzeAcceptsFMaxOverride(t *testing.T) {
+	body := `{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}, "fMaxHz": 120}`
+	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", body))
+	for _, m := range got.Modes {
+		if m.FreqHz > 120 {
+			t.Fatalf("mode at %v Hz exceeds the requested fMaxHz of 120", m.FreqHz)
+		}
+	}
+}
+
+// --- PRD B7 error cases ----------------------------------------------------
+
+func assertError(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode string) {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Errorf("status %d, want %d; body: %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	got := decode[api.ErrorBody](t, rec)
+	if got.Code != wantCode {
+		t.Errorf("error code %q, want %q", got.Code, wantCode)
+	}
+	if got.Message == "" {
+		t.Error("error body has no message")
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Errorf("Content-Type = %q, want JSON", ct)
+	}
+}
+
+// PRD B7: dimension <= 0 -> 400.
+func TestAnalyzeRejectsNonPositiveDimension(t *testing.T) {
+	assertError(t, post(t, "/api/analyze",
+		`{"room": {"lx": 0, "ly": 2.7, "lz": 2.63}}`),
+		http.StatusBadRequest, "INVALID_DIMENSION")
+}
+
+// PRD B7: aperture exceeding its wall area -> 400.
+func TestAnalyzeRejectsOversizedAperture(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"kind": "WINDOW", "widthM": 4, "heightM": 2, "onWall": "WALL_B"}]
+	}`), http.StatusBadRequest, "APERTURE_EXCEEDS_WALL")
+}
+
+// PRD B7: nonexistent materialId -> 422.
+func TestAnalyzeRejectsUnknownMaterial(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "assignments": [{"surface": "FLOOR", "materialId": "unobtainium"}]
+	}`), http.StatusUnprocessableEntity, "UNKNOWN_MATERIAL")
+}
+
+// PRD B7: fMaxHz <= 0 -> 400.
+func TestAnalyzeRejectsNonPositiveFMax(t *testing.T) {
+	assertError(t, post(t, "/api/analyze",
+		`{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}, "fMaxHz": -5}`),
+		http.StatusBadRequest, "INVALID_FMAX")
+}
+
+func TestAnalyzeRejectsMalformedJSON(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{"room": `),
+		http.StatusBadRequest, "MALFORMED_JSON")
+}
+
+func TestAnalyzeRejectsUnknownFields(t *testing.T) {
+	assertError(t, post(t, "/api/analyze",
+		`{"room": {"lx": 3, "ly": 3, "lz": 3}, "roomm": {}}`),
+		http.StatusBadRequest, "MALFORMED_JSON")
+}
+
+func TestAnalyzeRejectsAssignmentsExceedingASurface(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "assignments": [
+	    {"surface": "FLOOR", "materialId": "carpet_thin", "areaM2": 6},
+	    {"surface": "FLOOR", "materialId": "foam_50", "areaM2": 3}
+	  ]
+	}`), http.StatusUnprocessableEntity, "SURFACE_OVERFLOW")
+}
+
+func TestAnalyzeRejectsAnApertureWithNoKind(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"widthM": 0.6, "heightM": 2, "onWall": "WALL_A"}]
+	}`), http.StatusBadRequest, "INVALID_APERTURE")
+}
+
+func TestWrongMethodIsRejected(t *testing.T) {
+	rec := get(t, "/api/analyze")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status %d, want 405", rec.Code)
+	}
+}
+
+func TestUnknownRouteIs404(t *testing.T) {
+	if rec := get(t, "/api/nope"); rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", rec.Code)
+	}
+}
+
+// A body large enough to exhaust memory must be refused before it is read.
+func TestOversizedBodyIsRejected(t *testing.T) {
+	huge := `{"room": {"lx": 3, "ly": 3, "lz": 3}, "assignments": [` +
+		strings.Repeat(`{"surface":"FLOOR","materialId":"carpet_thin"},`, 200000)
+	rec := post(t, "/api/analyze", huge+`]}`)
+	if rec.Code != http.StatusBadRequest && rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d, want 400 or 413 for an oversized body", rec.Code)
+	}
+}
+
+// --- GET /api/materials ----------------------------------------------------
+
+func TestMaterialsReturnsTheCatalog(t *testing.T) {
+	rec := get(t, "/api/materials")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	got := decode[api.MaterialsResponse](t, rec)
+	if got.Version != "v1" {
+		t.Errorf("version = %q, want v1", got.Version)
+	}
+	if len(got.Materials) != 7 {
+		t.Fatalf("got %d materials, want 7", len(got.Materials))
+	}
+	for _, m := range got.Materials {
+		if len(m.Alpha) != 6 {
+			t.Errorf("material %q has %d alpha values, want 6", m.ID, len(m.Alpha))
+		}
+	}
+	// Spot-check one row against the PRD §7 table.
+	for _, m := range got.Materials {
+		if m.ID == "curtain_medium" {
+			want := []float64{0.07, 0.31, 0.49, 0.75, 0.70, 0.60}
+			for i := range want {
+				if math.Abs(m.Alpha[i]-want[i]) > 1e-9 {
+					t.Errorf("curtain_medium alpha[%d] = %v, want %v", i, m.Alpha[i], want[i])
+				}
+			}
+		}
+	}
+}
+
+// --- POST /api/compare -----------------------------------------------------
+
+func TestCompareReturnsATable(t *testing.T) {
+	body := `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "DOOR",   "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A"},
+	    {"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B"}
+	  ],
+	  "scenarios": [
+	    {"name": "no treatment", "assignments": []},
+	    {"name": "carpet", "assignments": [{"surface": "FLOOR", "materialId": "carpet_thin"}]}
+	  ]
+	}`
+	rec := post(t, "/api/compare", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+	}
+	got := decode[api.CompareResponse](t, rec)
+	if len(got.Rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(got.Rows))
+	}
+	if got.Rows[0].Scenario != "no treatment" {
+		t.Errorf("row 0 is %q, want %q", got.Rows[0].Scenario, "no treatment")
+	}
+	if math.Abs(got.Rows[0].EyringMid-2.783518) > 1e-5 {
+		t.Errorf("untreated rtMid = %v, want 2.783518", got.Rows[0].EyringMid)
+	}
+	if got.Rows[1].EyringMid >= got.Rows[0].EyringMid {
+		t.Error("adding carpet did not shorten the decay")
+	}
+}
+
+func TestCompareRequiresAtLeastOneScenario(t *testing.T) {
+	assertError(t, post(t, "/api/compare",
+		`{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": []}`),
+		http.StatusBadRequest, "NO_SCENARIOS")
+}
+
+func TestCompareReportsTheFailingScenario(t *testing.T) {
+	rec := post(t, "/api/compare", `{
+	  "room": {"lx": 3, "ly": 3, "lz": 3},
+	  "scenarios": [{"name": "bad", "assignments": [{"surface": "FLOOR", "materialId": "nope"}]}]
+	}`)
+	assertError(t, rec, http.StatusUnprocessableEntity, "UNKNOWN_MATERIAL")
+	if !strings.Contains(rec.Body.String(), "bad") {
+		t.Errorf("the error should name the failing scenario; got %s", rec.Body.String())
+	}
+}
+
+// --- GET /api/mode-field ---------------------------------------------------
+
+func TestModeFieldReturnsAGrid(t *testing.T) {
+	rec := get(t, "/api/mode-field?lx=3.0&ly=2.7&lz=2.63&nx=1&ny=0&nz=0&plane=0&gridW=16&gridH=16")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+	}
+	got := decode[api.ModeFieldResponse](t, rec)
+	if got.GridW != 16 || got.GridH != 16 {
+		t.Fatalf("grid is %dx%d, want 16x16", got.GridW, got.GridH)
+	}
+	if len(got.Values) != 16 || len(got.Values[0]) != 16 {
+		t.Fatalf("values are %dx%d", len(got.Values), len(got.Values[0]))
+	}
+	if math.Abs(math.Abs(got.Values[0][0])-1) > 1e-12 {
+		t.Errorf("wall sample = %v, want |p| = 1 (Neumann antinode)", got.Values[0][0])
+	}
+	if math.Abs(got.FreqHz-57.1667) > 0.01 {
+		t.Errorf("freqHz = %v, want 57.17", got.FreqHz)
+	}
+}
+
+func TestModeFieldDefaultsToTheReferenceRoomHalfHeightAnd64Grid(t *testing.T) {
+	got := decode[api.ModeFieldResponse](t, get(t, "/api/mode-field?lx=3.0&ly=2.7&lz=2.63&nx=1"))
+	if got.GridW != 64 || got.GridH != 64 {
+		t.Errorf("grid is %dx%d, want the 64x64 default", got.GridW, got.GridH)
+	}
+	if math.Abs(got.PlaneZM-2.63/2) > 1e-12 {
+		t.Errorf("planeZM = %v, want Lz/2", got.PlaneZM)
+	}
+}
+
+// The default plane is a node for odd nz. The API must say so rather than
+// return a blank grid that reads as a bug (ADR 0012).
+func TestModeFieldFlagsANodalPlane(t *testing.T) {
+	got := decode[api.ModeFieldResponse](t, get(t, "/api/mode-field?lx=3.0&ly=2.7&lz=2.63&nz=1"))
+	if !got.OnNodalPlane {
+		t.Fatal("mode (0,0,1) at the default z = Lz/2 must be flagged as lying on a nodal plane")
+	}
+	if math.Abs(got.MaxValue) > 1e-12 {
+		t.Errorf("maxValue = %v, want ~0", got.MaxValue)
+	}
+}
+
+func TestModeFieldRejectsBadQueries(t *testing.T) {
+	cases := []struct {
+		name, query, code string
+		status            int
+	}{
+		{"trivial mode", "lx=3&ly=3&lz=3", "INVALID_MODE", http.StatusBadRequest},
+		{"negative index", "lx=3&ly=3&lz=3&nx=-1", "INVALID_MODE", http.StatusBadRequest},
+		{"bad dimension", "lx=0&ly=3&lz=3&nx=1", "INVALID_DIMENSION", http.StatusBadRequest},
+		{"plane outside room", "lx=3&ly=3&lz=3&nx=1&plane=9", "INVALID_PLANE", http.StatusBadRequest},
+		{"grid too large", "lx=3&ly=3&lz=3&nx=1&gridW=100000", "INVALID_GRID", http.StatusBadRequest},
+		{"grid too small", "lx=3&ly=3&lz=3&nx=1&gridW=1", "INVALID_GRID", http.StatusBadRequest},
+		{"non-numeric", "lx=abc&ly=3&lz=3&nx=1", "INVALID_QUERY", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assertError(t, get(t, "/api/mode-field?"+c.query), c.status, c.code)
+		})
+	}
+}
+
+// --- health ----------------------------------------------------------------
+
+func TestHealthz(t *testing.T) {
+	if rec := get(t, "/healthz"); rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+}

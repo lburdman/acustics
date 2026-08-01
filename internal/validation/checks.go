@@ -1,10 +1,16 @@
 package validation
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 
+	"github.com/mburdman/acustics/internal/api"
 	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/engine"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/golden"
 	"github.com/mburdman/acustics/internal/material"
@@ -271,4 +277,96 @@ func countSignChanges(row []float64, extent float64, gridW int) (int, float64) {
 	}
 	return changes, at
 }
-func checkB7(r *golden.Report) {}
+
+// checkB7 — PRD B7: the end-to-end regression. POST /api/analyze with the
+// reference room must return the same numbers as B2 and B4, and each of the
+// PRD's four error cases must produce its stated status.
+func checkB7(r *golden.Report) {
+	srv := api.NewServer(engine.NewLocal())
+
+	rec := callAPI(srv, http.MethodPost, "/api/analyze", referenceAnalyzeBody)
+	r.Int("B7", "POST /api/analyze status", http.StatusOK, rec.Code)
+	if rec.Code != http.StatusOK {
+		return
+	}
+
+	var got api.AnalysisResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		r.Bool("B7", "analyze response decodes", true, false)
+		return
+	}
+
+	// The same goldens as B2 and B4, now measured through the HTTP boundary.
+	r.NumNote("B7", "RT_mid (Eyring) end to end", 2.783518, got.RTMid.Eyring,
+		golden.RelPct(0.01), "s", "must equal the B2 golden after JSON serialisation")
+	r.Num("B7", "RT60[125] (Eyring) end to end", 2.474283, got.RT60.Eyring[octave.B125],
+		golden.RelPct(0.01), "s")
+	r.Int("B7", "Total modes end to end", 92, got.ModeCounts.Total)
+	r.Int("B7", "Modes serialised", 92, len(got.Modes))
+	r.Num("B7", "Volume end to end", 21.303, got.VolumeM3, golden.RelPct(0.01), "m³")
+	r.Bool("B7", "Response carries the catalog version", true, got.CatalogVersion == material.CatalogVersion)
+
+	yzFlagged := false
+	for _, o := range got.Overlaps {
+		if math.Abs(o.A.FreqHz-63.5185) < 0.01 && math.Abs(o.B.FreqHz-65.2091) < 0.01 {
+			yzFlagged = true
+		}
+	}
+	r.Bool("B7", "Y/Z overlap survives serialisation", true, yzFlagged)
+
+	// PRD B7's four stated error cases.
+	for _, c := range []struct {
+		name, method, path, body string
+		wantStatus               int
+		wantCode                 string
+	}{
+		{"dimension ≤ 0 → 400", http.MethodPost, "/api/analyze",
+			`{"room":{"lx":0,"ly":2.7,"lz":2.63}}`, http.StatusBadRequest, api.CodeInvalidDimension},
+		{"aperture exceeds its wall → 400", http.MethodPost, "/api/analyze",
+			`{"room":{"lx":3,"ly":2.7,"lz":2.63},"apertures":[{"kind":"WINDOW","widthM":4,"heightM":2,"onWall":"WALL_B"}]}`,
+			http.StatusBadRequest, api.CodeApertureExceeds},
+		{"unknown materialId → 422", http.MethodPost, "/api/analyze",
+			`{"room":{"lx":3,"ly":2.7,"lz":2.63},"assignments":[{"surface":"FLOOR","materialId":"nope"}]}`,
+			http.StatusUnprocessableEntity, api.CodeUnknownMaterial},
+		{"fMaxHz ≤ 0 → 400", http.MethodPost, "/api/analyze",
+			`{"room":{"lx":3,"ly":2.7,"lz":2.63},"fMaxHz":-1}`,
+			http.StatusBadRequest, api.CodeInvalidFMax},
+	} {
+		rec := callAPI(srv, c.method, c.path, c.body)
+		var body api.ErrorBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		r.Int("B7", "Error case: "+c.name, c.wantStatus, rec.Code)
+		r.Bool("B7", "Error code for "+c.name+" is "+c.wantCode, true, body.Code == c.wantCode)
+	}
+
+	// The other three endpoints answer.
+	for _, c := range []struct {
+		name, method, path, body string
+	}{
+		{"GET /api/materials", http.MethodGet, "/api/materials", ""},
+		{"GET /api/mode-field", http.MethodGet, "/api/mode-field?lx=3&ly=2.7&lz=2.63&nx=1&plane=0", ""},
+		{"POST /api/compare", http.MethodPost, "/api/compare",
+			`{"room":{"lx":3,"ly":2.7,"lz":2.63},"scenarios":[{"name":"bare","assignments":[]}]}`},
+	} {
+		rec := callAPI(srv, c.method, c.path, c.body)
+		r.Int("B7", c.name+" status", http.StatusOK, rec.Code)
+	}
+}
+
+const referenceAnalyzeBody = `{
+  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+  "apertures": [
+    {"kind": "DOOR",   "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A"},
+    {"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B"}
+  ]
+}`
+
+func callAPI(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}

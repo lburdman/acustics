@@ -1,0 +1,336 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+
+	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/engine"
+	"github.com/mburdman/acustics/internal/geom"
+	"github.com/mburdman/acustics/internal/modal"
+	"github.com/mburdman/acustics/internal/octave"
+	"github.com/mburdman/acustics/internal/stats"
+)
+
+// MaxBodyBytes bounds a request body. The largest legitimate request is a
+// comparison of a few dozen scenarios, which is a few kilobytes; a megabyte is
+// generous and still refuses a body designed to exhaust memory.
+const MaxBodyBytes = 1 << 20
+
+// Server routes HTTP requests to a [engine.CalcEngine].
+type Server struct {
+	engine engine.CalcEngine
+	mux    *http.ServeMux
+}
+
+// NewServer wires the routes onto calc.
+func NewServer(calc engine.CalcEngine) *Server {
+	s := &Server{engine: calc, mux: http.NewServeMux()}
+
+	// Method-qualified patterns give a 405 rather than a 404 for the wrong verb.
+	s.mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
+	s.mux.HandleFunc("POST /api/compare", s.handleCompare)
+	s.mux.HandleFunc("GET /api/materials", s.handleMaterials)
+	s.mux.HandleFunc("GET /api/mode-field", s.handleModeField)
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+// Handler returns the server as an http.Handler.
+func (s *Server) Handler() http.Handler { return s }
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
+	var req AnalysisRequest
+	if err := decodeBody(w, r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := validateFMax(req.FMaxHz); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	plan := stats.Plan{BaseMaterialID: req.BaseMaterialID}
+	for _, a := range req.Assignments {
+		plan.Assignments = append(plan.Assignments, a.toPlan())
+	}
+
+	res, err := s.engine.Analyze(r.Context(), engine.AnalysisRequest{
+		Room:      req.Room,
+		Apertures: req.Apertures,
+		Plan:      plan,
+		FMaxHz:    req.FMaxHz,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, AnalysisResponse{
+		VolumeM3:        res.VolumeM3,
+		TotalAreaM2:     res.TotalAreaM2,
+		RT60:            RT60Pair{Sabine: res.RT60.Sabine, Eyring: res.RT60.Eyring},
+		RTMid:           MidPair{Sabine: res.RTMid.Sabine, Eyring: res.RTMid.Eyring},
+		SchroederHz:     res.SchroederHz,
+		Modes:           res.Modes,
+		ModeCounts:      res.ModeCounts,
+		Overlaps:        res.Overlaps,
+		Proportion:      res.Proportion,
+		Surfaces:        res.Surfaces,
+		Breakdown:       res.Breakdown,
+		CatalogVersion:  res.CatalogVersion,
+		SpeedOfSoundMps: res.SpeedOfSoundMps,
+		FMaxHz:          res.FMaxHz,
+	})
+}
+
+func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
+	var req CompareRequest
+	if err := decodeBody(w, r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	if len(req.Scenarios) == 0 {
+		writeError(w, badRequest(CodeNoScenarios,
+			"at least one scenario is required; comparing nothing has no meaning", nil))
+		return
+	}
+
+	scenarios := make([]compare.Scenario, 0, len(req.Scenarios))
+	for _, s := range req.Scenarios {
+		scenarios = append(scenarios, s.toScenario())
+	}
+
+	res, err := s.engine.Compare(r.Context(), engine.CompareRequest{
+		Room:      req.Room,
+		Apertures: req.Apertures,
+		Scenarios: scenarios,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, CompareResponse{
+		VolumeM3:       res.Table.VolumeM3,
+		TotalAreaM2:    res.Table.TotalAreaM2,
+		CatalogVersion: res.Table.CatalogVersion,
+		Rows:           res.Table.Rows,
+	})
+}
+
+func (s *Server) handleMaterials(w http.ResponseWriter, r *http.Request) {
+	res, err := s.engine.Materials(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	bands := make([]float64, 0, octave.Count)
+	for _, b := range octave.Bands() {
+		bands = append(bands, b.Hz())
+	}
+
+	out := MaterialsResponse{Version: res.Version, BandsHz: bands}
+	for _, m := range res.Materials {
+		alpha := make([]float64, octave.Count)
+		copy(alpha, m.Alpha[:])
+		out.Materials = append(out.Materials, MaterialDTO{ID: m.ID, Name: m.Name, Alpha: alpha})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleModeField(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+
+	room := geom.Room{}
+	var err error
+	if room.Lx, err = queryFloat(q, "lx", 3.0); err != nil {
+		writeError(w, err)
+		return
+	}
+	if room.Ly, err = queryFloat(q, "ly", 2.7); err != nil {
+		writeError(w, err)
+		return
+	}
+	if room.Lz, err = queryFloat(q, "lz", 2.63); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	field := modal.FieldRequest{}
+	for _, spec := range []struct {
+		name string
+		dst  *int
+	}{{"nx", &field.NX}, {"ny", &field.NY}, {"nz", &field.NZ}} {
+		if *spec.dst, err = queryInt(q, spec.name, 0); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	if field.GridW, err = queryInt(q, "gridW", 0); err != nil {
+		writeError(w, err)
+		return
+	}
+	if field.GridH, err = queryInt(q, "gridH", 0); err != nil {
+		writeError(w, err)
+		return
+	}
+	// "plane" is the PRD's name for the cut height; absent means Lz/2.
+	if q.Has("plane") {
+		z, err := queryFloat(q, "plane", 0)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		field.PlaneZM = modal.Plane(z)
+	}
+
+	if err := validateFieldRequest(room, field); err != nil {
+		writeError(w, err)
+		return
+	}
+
+	res, err := s.engine.ModeField(r.Context(), engine.ModeFieldRequest{Room: room, Field: field})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+
+	f := res.Field
+	writeJSON(w, http.StatusOK, ModeFieldResponse{
+		NX: f.NX, NY: f.NY, NZ: f.NZ,
+		FreqHz: f.FreqHz, Type: f.Type, PlaneZM: f.PlaneZM,
+		GridW: f.GridW, GridH: f.GridH,
+		Values:   f.Values,
+		MinValue: f.MinValue, MaxValue: f.MaxValue,
+		OnNodalPlane: f.OnNodalPlane,
+	})
+}
+
+// --- edge validation -------------------------------------------------------
+//
+// The core rejects these too, but doing it here lets each case carry its own
+// code and status, which the PRD's error table requires and a generic mapping
+// of core errors could not produce.
+
+func validateFMax(fMaxHz float64) error {
+	if fMaxHz == 0 {
+		return nil // omitted: the core default applies
+	}
+	if math.IsNaN(fMaxHz) || math.IsInf(fMaxHz, 0) || fMaxHz <= 0 {
+		return badRequest(CodeInvalidFMax,
+			fmt.Sprintf("fMaxHz must be a positive finite frequency, got %v", fMaxHz),
+			map[string]any{"fMaxHz": fMaxHz})
+	}
+	return nil
+}
+
+func validateFieldRequest(room geom.Room, f modal.FieldRequest) error {
+	if err := room.Validate(); err != nil {
+		return err
+	}
+	if f.NX < 0 || f.NY < 0 || f.NZ < 0 {
+		return badRequest(CodeInvalidMode,
+			fmt.Sprintf("mode indices must be non-negative, got (%d,%d,%d)", f.NX, f.NY, f.NZ),
+			map[string]any{"nx": f.NX, "ny": f.NY, "nz": f.NZ})
+	}
+	if f.NX == 0 && f.NY == 0 && f.NZ == 0 {
+		return badRequest(CodeInvalidMode,
+			"(0,0,0) is not a mode: at least one of nx, ny, nz must be non-zero", nil)
+	}
+	if f.PlaneZM != nil {
+		z := *f.PlaneZM
+		if math.IsNaN(z) || z < 0 || z > room.Lz {
+			return badRequest(CodeInvalidPlane,
+				fmt.Sprintf("plane must lie within the room's height [0, %v], got %v", room.Lz, z),
+				map[string]any{"plane": z, "lz": room.Lz})
+		}
+	}
+	for _, g := range []struct {
+		name string
+		v    int
+	}{{"gridW", f.GridW}, {"gridH", f.GridH}} {
+		if g.v == 0 {
+			continue
+		}
+		if g.v < modal.MinGridSize || g.v > modal.MaxGridSize {
+			return badRequest(CodeInvalidGrid,
+				fmt.Sprintf("%s must be between %d and %d, got %d",
+					g.name, modal.MinGridSize, modal.MaxGridSize, g.v),
+				map[string]any{g.name: g.v})
+		}
+	}
+	return nil
+}
+
+// --- decoding --------------------------------------------------------------
+
+// decodeBody reads a bounded JSON body, rejecting unknown fields.
+//
+// Unknown fields are an error rather than an oddity: silently ignoring a
+// misspelled "assignements" would return a confidently wrong untreated room.
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return &apiError{
+				Status: http.StatusRequestEntityTooLarge, Code: CodeMalformedJSON,
+				Msg: fmt.Sprintf("request body exceeds the %d byte limit", MaxBodyBytes),
+			}
+		}
+		return badRequest(CodeMalformedJSON, "request body is not valid JSON for this endpoint: "+err.Error(), nil)
+	}
+	// A second value in the stream means the client sent something other than
+	// one JSON document.
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return badRequest(CodeMalformedJSON, "request body must contain exactly one JSON object", nil)
+	}
+	return nil
+}
+
+func queryFloat(q map[string][]string, name string, def float64) (float64, error) {
+	vs, ok := q[name]
+	if !ok || len(vs) == 0 || vs[0] == "" {
+		return def, nil
+	}
+	v, err := strconv.ParseFloat(vs[0], 64)
+	if err != nil {
+		return 0, badRequest(CodeInvalidQuery,
+			fmt.Sprintf("query parameter %s must be a number, got %q", name, vs[0]),
+			map[string]any{"parameter": name})
+	}
+	return v, nil
+}
+
+func queryInt(q map[string][]string, name string, def int) (int, error) {
+	vs, ok := q[name]
+	if !ok || len(vs) == 0 || vs[0] == "" {
+		return def, nil
+	}
+	v, err := strconv.Atoi(vs[0])
+	if err != nil {
+		return 0, badRequest(CodeInvalidQuery,
+			fmt.Sprintf("query parameter %s must be an integer, got %q", name, vs[0]),
+			map[string]any{"parameter": name})
+	}
+	return v, nil
+}

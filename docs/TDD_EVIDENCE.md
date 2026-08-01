@@ -214,3 +214,39 @@ Golden checks (B5), all PASS:
 | mode (0,0,1) at z=0 | uniform 1 | uniform 1 |
 | mode (0,0,1) at z=Lz/2 | ~0 | 6.12e-17, flagged onNodalPlane |
 | mode (0,0,1) at z=Lz/3 | exactly 0.5 | 0.5 (no rescaling) |
+
+---
+
+## B7 — HTTP API (with the engine seam)
+
+### RED
+
+```
+$ go test ./internal/engine/ ./internal/api/
+github.com/mburdman/acustics/internal/api: no non-test Go files in .../internal/api
+internal/engine/local_test.go: undefined: engine.NewLocal
+FAIL	github.com/mburdman/acustics/internal/api [build failed]
+FAIL	github.com/mburdman/acustics/internal/engine [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/engine/ ./internal/api/
+ok  	github.com/mburdman/acustics/internal/engine	0.528s
+ok  	github.com/mburdman/acustics/internal/api	0.727s
+```
+
+Golden check (B7, end-to-end regression): `POST /api/analyze` with the
+reference room returns RT_mid 2.783518 s, RT60[125] 2.474283 s, 92 modes =
+13/42/37, Schroeder 722.95 Hz, and the Y/Z overlap at 2.6616% — identical to
+the B2 and B4 goldens after JSON serialisation.
+
+The four PRD error cases, each asserted for status and code:
+
+| case | status | code |
+|---|---|---|
+| dimension <= 0 | 400 | INVALID_DIMENSION |
+| aperture exceeds its wall | 400 | APERTURE_EXCEEDS_WALL |
+| unknown materialId | 422 | UNKNOWN_MATERIAL |
+| fMaxHz <= 0 | 400 | INVALID_FMAX |
