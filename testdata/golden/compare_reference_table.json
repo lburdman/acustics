@@ -1,0 +1,70 @@
+{
+  "note": "PRD B3 comparison table for the reference room. RT_mid must decrease monotonically as treatment is added. Derived from the same catalog v1 alpha values as the B2 goldens.",
+  "catalogVersion": "v1",
+  "tolerancePct": 0.1,
+  "rows": [
+    {
+      "scenario": "no treatment",
+      "eyringRT60": [
+        2.474275,
+        3.087577,
+        2.508015,
+        2.782226,
+        3.060313,
+        2.296964
+      ],
+      "sabineRT60": [
+        2.511594,
+        3.124859,
+        2.545331,
+        2.819525,
+        3.097597,
+        2.334297
+      ],
+      "eyringRTMid": 2.783518,
+      "sabineRTMid": 2.820818
+    },
+    {
+      "scenario": "carpet + 6 panels",
+      "eyringRT60": [
+        1.473952,
+        0.91567,
+        0.623691,
+        0.544196,
+        0.439131,
+        0.389506
+      ],
+      "sabineRT60": [
+        1.511397,
+        0.953305,
+        0.661561,
+        0.582174,
+        0.477311,
+        0.427819
+      ],
+      "eyringRTMid": 0.535673,
+      "sabineRTMid": 0.573682
+    },
+    {
+      "scenario": "optimal",
+      "eyringRT60": [
+        2.031567,
+        0.88215,
+        0.547172,
+        0.433757,
+        0.362201,
+        0.332677
+      ],
+      "sabineRT60": [
+        2.068926,
+        0.919804,
+        0.585145,
+        0.47195,
+        0.400603,
+        0.371191
+      ],
+      "eyringRTMid": 0.44771,
+      "sabineRTMid": 0.485899
+    }
+  ]
+}

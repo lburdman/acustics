@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"github.com/mburdman/acustics/internal/compare"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/golden"
 	"github.com/mburdman/acustics/internal/material"
@@ -83,7 +84,48 @@ func checkB2(r *golden.Report) {
 	r.Bool("B2", "Results carry the pinned catalog version",
 		true, untreated.CatalogVersion == material.CatalogVersion)
 }
-func checkB3(r *golden.Report) {}
+
+// checkB3 — PRD B3: the reference comparison table must be monotonic in
+// treatment. More absorption can only shorten the decay.
+func checkB3(r *golden.Report) {
+	table, err := compare.Compare(reference.Geometry(), []compare.Scenario{
+		{Name: "no treatment", Plan: reference.Untreated()},
+		{Name: "carpet + 6 panels", Plan: reference.CarpetAndPanels()},
+		{Name: "optimal", Plan: reference.Optimal()},
+	}, material.Catalog())
+	if err != nil {
+		r.Bool("B3", "comparison table computes", true, false)
+		return
+	}
+
+	r.Int("B3", "Scenarios tabulated", 3, len(table.Rows))
+
+	monotonic := true
+	for i := 1; i < len(table.Rows); i++ {
+		if table.Rows[i].EyringMid >= table.Rows[i-1].EyringMid ||
+			table.Rows[i].SabineMid >= table.Rows[i-1].SabineMid {
+			monotonic = false
+		}
+	}
+	r.Bool("B3", "RT_mid decreases monotonically with treatment", true, monotonic)
+
+	// Compare each row against the stored fixture rather than against itself,
+	// so this reports a real regression rather than a tautology.
+	var fixture golden.CompareFixture
+	if err := golden.Unmarshal("compare_reference_table.json", &fixture); err != nil {
+		r.Bool("B3", "comparison fixture loads", true, false)
+		return
+	}
+	if len(fixture.Rows) != len(table.Rows) {
+		r.Int("B3", "rows match the stored fixture", len(fixture.Rows), len(table.Rows))
+		return
+	}
+	for i, want := range fixture.Rows {
+		r.Num("B3", "RT_mid ("+want.Scenario+", Eyring)",
+			want.EyringMid, table.Rows[i].EyringMid, golden.RelPct(fixture.TolerancePct), "s")
+	}
+}
+
 func checkB4(r *golden.Report) {}
 func checkB5(r *golden.Report) {}
 func checkB7(r *golden.Report) {}

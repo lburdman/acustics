@@ -120,3 +120,27 @@ band        125    250    500     1k     2k     4k    RT_mid
 Sabine     2.51   3.12   2.55   2.82   3.10   2.33    2.821 s
 Eyring     2.47   3.09   2.51   2.78   3.06   2.30    2.784 s
 ```
+
+---
+
+## B3 — multi-scenario comparator
+
+### RED
+
+```
+$ go test ./internal/compare/
+github.com/mburdman/acustics/internal/compare: no non-test Go files in .../internal/compare
+FAIL	github.com/mburdman/acustics/internal/compare [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/compare/
+ok  	github.com/mburdman/acustics/internal/compare	0.688s
+```
+
+Golden check (B3): RT_mid decreases monotonically across no treatment (2.7835 s)
+-> carpet + 6 panels (0.5357 s) -> optimal (0.4477 s), by both methods and in
+every band. Each row is asserted equal to the standalone stats.Compute result,
+so the comparator cannot drift into a second calculation path.

@@ -382,21 +382,10 @@ func TestEyringConvergesToSabineAsAbsorptionVanishes(t *testing.T) {
 
 // --- B2 goldens ------------------------------------------------------------
 
-type rt60Golden struct {
-	Scenario       string        `json:"scenario"`
-	Note           string        `json:"note"`
-	CatalogVersion string        `json:"catalogVersion"`
-	Eyring         octave.Values `json:"eyringRT60"`
-	Sabine         octave.Values `json:"sabineRT60"`
-	EyringMid      float64       `json:"eyringRTMid"`
-	SabineMid      float64       `json:"sabineRTMid"`
-	TolerancePct   float64       `json:"tolerancePct"`
-}
-
 // PRD B2: untreated reference room, RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s,
 // tolerance +/-5%.
 func TestGoldenB2UntreatedReferenceRoom(t *testing.T) {
-	var want rt60Golden
+	var want golden.RT60Fixture
 	golden.Load(t, "rt60_untreated.json", &want)
 
 	if want.CatalogVersion != material.CatalogVersion {
@@ -443,7 +432,7 @@ func TestGoldenB2UntreatedReferenceRoom(t *testing.T) {
 // physically correct value so a genuine regression in the formulas still fails
 // the build.
 func TestGoldenB2OptimalConfiguration(t *testing.T) {
-	var want rt60Golden
+	var want golden.RT60Fixture
 	golden.Load(t, "rt60_optimal.json", &want)
 
 	res := compute(t, reference.Optimal())
