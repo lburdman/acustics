@@ -41,3 +41,29 @@ $ go vet ./... && go test ./...
 ok  	github.com/mburdman/acustics/internal/golden	0.693s
 ok  	github.com/mburdman/acustics/internal/octave	0.483s
 ```
+
+---
+
+## B1 — geometry and material catalog
+
+### RED — geom and material tests exist, implementations do not
+
+```
+$ go test ./internal/geom/ ./internal/material/
+github.com/mburdman/acustics/internal/geom: no non-test Go files in .../internal/geom
+github.com/mburdman/acustics/internal/material: no non-test Go files in .../internal/material
+FAIL	github.com/mburdman/acustics/internal/geom [build failed]
+FAIL	github.com/mburdman/acustics/internal/material [build failed]
+FAIL
+```
+
+### GREEN
+
+```
+$ go vet ./... && go test ./...
+ok  	github.com/mburdman/acustics/internal/geom	0.686s
+ok  	github.com/mburdman/acustics/internal/material	0.656s
+```
+
+Golden check (B1, ±0.5%): V 21.303, S_total 46.182, floor 8.10, net walls
+26.558 — all PASS, largest deviation 0.008%.

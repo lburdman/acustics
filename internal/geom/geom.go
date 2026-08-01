@@ -1,0 +1,323 @@
+// Package geom models the rectangular ("shoebox") room: its volume, its six
+// bounding surfaces, and the apertures cut out of its walls.
+//
+// The invariant that governs the whole package is area conservation. An
+// aperture does not add surface to the room; it *relocates* area out of the
+// wall that contains it and into its own surface, which then carries a
+// different absorption coefficient. Total enclosing area is therefore
+// unaffected by how many doors and windows a room has, and that is asserted
+// directly in the tests.
+package geom
+
+import (
+	"fmt"
+	"math"
+)
+
+// SurfaceID names one of the room's addressable surfaces. Wall A and wall C
+// span Lx (they face each other across Ly); wall B and wall D span Ly.
+type SurfaceID string
+
+const (
+	Floor   SurfaceID = "FLOOR"
+	Ceiling SurfaceID = "CEILING"
+	WallA   SurfaceID = "WALL_A"
+	WallB   SurfaceID = "WALL_B"
+	WallC   SurfaceID = "WALL_C"
+	WallD   SurfaceID = "WALL_D"
+	Door    SurfaceID = "DOOR"
+	Window  SurfaceID = "WINDOW"
+)
+
+// surfaceOrder fixes the iteration order of Surfaces(). Determinism matters:
+// these areas feed golden checks and a JSON response.
+var surfaceOrder = []SurfaceID{Floor, Ceiling, WallA, WallB, WallC, WallD, Door, Window}
+
+// IsWall reports whether id names one of the four walls.
+func (id SurfaceID) IsWall() bool {
+	switch id {
+	case WallA, WallB, WallC, WallD:
+		return true
+	}
+	return false
+}
+
+// Valid reports whether id names a known surface.
+func (id SurfaceID) Valid() bool {
+	for _, s := range surfaceOrder {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+// AllSurfaceIDs returns every addressable surface, in canonical order.
+func AllSurfaceIDs() []SurfaceID {
+	out := make([]SurfaceID, len(surfaceOrder))
+	copy(out, surfaceOrder)
+	return out
+}
+
+// ApertureKind distinguishes a door from a window. It is required rather than
+// inferred, because the kind is what selects the opening's default absorption
+// (ADR 0008): silently defaulting it would attach the wrong alpha curve to a
+// real surface and quietly move every RT60 in the room.
+type ApertureKind string
+
+const (
+	DoorKind   ApertureKind = "DOOR"
+	WindowKind ApertureKind = "WINDOW"
+)
+
+// Surface of the aperture kind: the surface an aperture of this kind feeds.
+func (k ApertureKind) Surface() (SurfaceID, bool) {
+	switch k {
+	case DoorKind:
+		return Door, true
+	case WindowKind:
+		return Window, true
+	}
+	return "", false
+}
+
+// Aperture is an opening cut out of one wall.
+type Aperture struct {
+	Kind    ApertureKind `json:"kind"`
+	WidthM  float64      `json:"widthM"`
+	HeightM float64      `json:"heightM"`
+	OnWall  SurfaceID    `json:"onWall"`
+}
+
+// Area returns the aperture's area in m2.
+func (a Aperture) Area() float64 { return a.WidthM * a.HeightM }
+
+// Room is the shoebox itself.
+type Room struct {
+	Lx float64 `json:"lx"`
+	Ly float64 `json:"ly"`
+	Lz float64 `json:"lz"`
+
+	// TemperatureC is optional. When nil the speed of sound is the PRD's flat
+	// 343.0 m/s; when set it is derived from the temperature. See SpeedOfSound.
+	TemperatureC *float64 `json:"temperatureC,omitempty"`
+}
+
+// Temp is a convenience constructor for the optional temperature field.
+func Temp(c float64) *float64 { return &c }
+
+// Volume returns the room volume in m3.
+func (r Room) Volume() float64 { return r.Lx * r.Ly * r.Lz }
+
+// FloorArea returns the floor area in m2.
+func (r Room) FloorArea() float64 { return r.Lx * r.Ly }
+
+// CeilingArea returns the ceiling area in m2, equal to the floor in a shoebox.
+func (r Room) CeilingArea() float64 { return r.FloorArea() }
+
+// Perimeter returns the floor perimeter in m.
+func (r Room) Perimeter() float64 { return 2 * (r.Lx + r.Ly) }
+
+// GrossWallArea returns the total wall area in m2, before apertures.
+func (r Room) GrossWallArea() float64 { return r.Perimeter() * r.Lz }
+
+// WallGrossArea returns the area of one wall before apertures.
+func (r Room) WallGrossArea(id SurfaceID) (float64, error) {
+	switch id {
+	case WallA, WallC:
+		return r.Lx * r.Lz, nil
+	case WallB, WallD:
+		return r.Ly * r.Lz, nil
+	}
+	return 0, &SurfaceError{ID: id, Reason: "not a wall"}
+}
+
+// DefaultSpeedOfSound is the PRD's nominal speed of sound in m/s. It is used
+// whenever no temperature is supplied, and the modal goldens are stated at
+// exactly this value.
+const DefaultSpeedOfSound = 343.0
+
+// SpeedOfSound returns c in m/s.
+//
+// With no temperature it returns exactly [DefaultSpeedOfSound]. With one it
+// returns 331.3·√(1 + T/273.15), which at 20 C gives 343.21 — deliberately not
+// snapped to 343, so a caller who supplies a temperature gets the temperature's
+// answer and a caller who does not gets the reproducible golden value.
+func (r Room) SpeedOfSound() float64 {
+	if r.TemperatureC == nil {
+		return DefaultSpeedOfSound
+	}
+	return 331.3 * math.Sqrt(1+*r.TemperatureC/273.15)
+}
+
+// Validate reports whether the room is physically constructible.
+func (r Room) Validate() error {
+	for _, d := range []struct {
+		axis string
+		v    float64
+	}{{"Lx", r.Lx}, {"Ly", r.Ly}, {"Lz", r.Lz}} {
+		if math.IsNaN(d.v) || math.IsInf(d.v, 0) {
+			return &DimensionError{Axis: d.axis, Value: d.v, Reason: "not a finite number"}
+		}
+		if d.v <= 0 {
+			return &DimensionError{Axis: d.axis, Value: d.v, Reason: "must be greater than zero"}
+		}
+	}
+	if r.TemperatureC != nil {
+		t := *r.TemperatureC
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return &DimensionError{Axis: "temperatureC", Value: t, Reason: "not a finite number"}
+		}
+		// Below absolute zero the speed-of-sound formula takes a square root of
+		// a negative number and yields NaN, which would poison every mode.
+		if t <= -273.15 {
+			return &DimensionError{Axis: "temperatureC", Value: t, Reason: "must be above absolute zero"}
+		}
+	}
+	return nil
+}
+
+// Surface is one addressable surface with its net area.
+type Surface struct {
+	ID     SurfaceID `json:"surface"`
+	AreaM2 float64   `json:"areaM2"`
+}
+
+// Geometry is a validated room with its apertures resolved into net surface
+// areas. Build it with [New]; the zero value is not meaningful.
+type Geometry struct {
+	room      Room
+	apertures []Aperture
+	surfaces  []Surface
+	byID      map[SurfaceID]float64
+}
+
+// New validates the room and its apertures and resolves the net surfaces.
+//
+// Apertures are subtracted from the specific wall named by OnWall, and the
+// per-wall sum is what is checked against that wall's gross area — a room can
+// hold more aperture area than any single wall could, as long as no individual
+// wall is over-subscribed.
+func New(room Room, apertures []Aperture) (Geometry, error) {
+	if err := room.Validate(); err != nil {
+		return Geometry{}, err
+	}
+
+	cutPerWall := map[SurfaceID]float64{}
+	areaPerKind := map[SurfaceID]float64{}
+
+	for i, ap := range apertures {
+		if _, ok := ap.Kind.Surface(); !ok {
+			return Geometry{}, &ApertureError{
+				Index:  i,
+				Reason: fmt.Sprintf("kind %q is not one of DOOR or WINDOW", ap.Kind),
+			}
+		}
+		if !ap.OnWall.IsWall() {
+			return Geometry{}, &ApertureError{
+				Index:  i,
+				Reason: fmt.Sprintf("onWall %q is not one of WALL_A, WALL_B, WALL_C, WALL_D", ap.OnWall),
+			}
+		}
+		for _, d := range []struct {
+			name string
+			v    float64
+		}{{"widthM", ap.WidthM}, {"heightM", ap.HeightM}} {
+			if math.IsNaN(d.v) || math.IsInf(d.v, 0) || d.v <= 0 {
+				return Geometry{}, &ApertureError{
+					Index:  i,
+					Reason: fmt.Sprintf("%s must be a positive finite number, got %v", d.name, d.v),
+				}
+			}
+		}
+		cutPerWall[ap.OnWall] += ap.Area()
+		surf, _ := ap.Kind.Surface()
+		areaPerKind[surf] += ap.Area()
+	}
+
+	for _, wall := range []SurfaceID{WallA, WallB, WallC, WallD} {
+		cut := cutPerWall[wall]
+		if cut == 0 {
+			continue
+		}
+		gross, err := room.WallGrossArea(wall)
+		if err != nil {
+			return Geometry{}, err
+		}
+		if cut > gross {
+			return Geometry{}, &ApertureOverflowError{
+				Wall: wall, ApertureAreaM2: cut, WallAreaM2: gross,
+			}
+		}
+	}
+
+	g := Geometry{
+		room:      room,
+		apertures: append([]Aperture(nil), apertures...),
+		byID:      map[SurfaceID]float64{},
+	}
+
+	add := func(id SurfaceID, area float64) {
+		g.surfaces = append(g.surfaces, Surface{ID: id, AreaM2: area})
+		g.byID[id] = area
+	}
+
+	add(Floor, room.FloorArea())
+	add(Ceiling, room.CeilingArea())
+	for _, wall := range []SurfaceID{WallA, WallB, WallC, WallD} {
+		gross, _ := room.WallGrossArea(wall)
+		add(wall, gross-cutPerWall[wall])
+	}
+	// Aperture surfaces exist only if the room actually has one.
+	for _, id := range []SurfaceID{Door, Window} {
+		if a := areaPerKind[id]; a > 0 {
+			add(id, a)
+		}
+	}
+
+	return g, nil
+}
+
+// Room returns the underlying room.
+func (g Geometry) Room() Room { return g.room }
+
+// Volume returns the room volume in m3.
+func (g Geometry) Volume() float64 { return g.room.Volume() }
+
+// SpeedOfSound returns c in m/s for this room.
+func (g Geometry) SpeedOfSound() float64 { return g.room.SpeedOfSound() }
+
+// Apertures returns a copy of the room's apertures.
+func (g Geometry) Apertures() []Aperture {
+	return append([]Aperture(nil), g.apertures...)
+}
+
+// Surfaces returns every surface with its net area, in canonical order.
+// The slice is a copy: a caller cannot corrupt the geometry through it.
+func (g Geometry) Surfaces() []Surface {
+	return append([]Surface(nil), g.surfaces...)
+}
+
+// SurfaceArea returns the net area of one surface, and whether it exists.
+func (g Geometry) SurfaceArea(id SurfaceID) (float64, bool) {
+	a, ok := g.byID[id]
+	return a, ok
+}
+
+// TotalArea returns the total enclosing area S_total in m2.
+func (g Geometry) TotalArea() float64 {
+	sum := 0.0
+	for _, s := range g.surfaces {
+		sum += s.AreaM2
+	}
+	return sum
+}
+
+// NetWallArea returns the combined area of the four walls after apertures.
+func (g Geometry) NetWallArea() float64 {
+	sum := 0.0
+	for _, wall := range []SurfaceID{WallA, WallB, WallC, WallD} {
+		sum += g.byID[wall]
+	}
+	return sum
+}

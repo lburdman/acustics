@@ -1,0 +1,227 @@
+// Package material holds the absorption-coefficient catalog: for each material,
+// one absorption coefficient alpha per octave band.
+//
+// The seed catalog is PRD §7 and is pinned at version "v1" (ADR 0004). It is
+// embedded in the binary rather than fetched, so the core has no network or
+// filesystem dependency at rest, and it is stored as JSON rather than as a Go
+// literal so that the seed and any external override travel the same decoding
+// and validation path. An alpha value in v1 is not editable: changing one
+// changes every RT60 golden derived from it, which is a deliberate, versioned
+// act rather than a tweak.
+package material
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+
+	"github.com/mburdman/acustics/internal/octave"
+)
+
+// CatalogVersion is the pinned version of the embedded seed catalog.
+const CatalogVersion = "v1"
+
+//go:embed catalog_v1.json
+var seedJSON []byte
+
+// Material is one surface finish and its absorption per octave band.
+type Material struct {
+	ID    string        `json:"id"`
+	Name  string        `json:"name"`
+	Alpha octave.Values `json:"alpha"`
+}
+
+// Validate reports whether the material is physically usable.
+//
+// alpha is an absorption *fraction*: 0 reflects everything, 1 absorbs
+// everything. 1.0 is admissible — it is what an open window is — but anything
+// above it would mean a surface absorbing more energy than reaches it, which
+// drives Eyring's logarithm towards a negative argument.
+func (m Material) Validate() error {
+	if m.ID == "" {
+		return &ValidationError{Reason: "material id must not be empty"}
+	}
+	for _, b := range octave.Bands() {
+		a := m.Alpha[b]
+		if math.IsNaN(a) || math.IsInf(a, 0) {
+			return &ValidationError{ID: m.ID, Reason: fmt.Sprintf("alpha at %s Hz is not a finite number", b)}
+		}
+		if a < 0 || a > 1 {
+			return &ValidationError{ID: m.ID, Reason: fmt.Sprintf("alpha at %s Hz = %v, must be within [0, 1]", b, a)}
+		}
+	}
+	return nil
+}
+
+// Set is a collection of materials addressable by id.
+//
+// A Set has reference-typed internals, so it is always obtained from [Catalog]
+// or [LoadJSON] — both of which return an independent copy — and never shared
+// between requests.
+type Set struct {
+	version string
+	byID    map[string]Material
+	order   []string // declaration order; see All
+}
+
+// Version returns the catalog version this set came from.
+func (s *Set) Version() string { return s.version }
+
+// Get returns the material with the given id.
+func (s *Set) Get(id string) (Material, bool) {
+	if s == nil || s.byID == nil {
+		return Material{}, false
+	}
+	m, ok := s.byID[id]
+	return m, ok
+}
+
+// All returns every material in declaration order — the order of the PRD §7
+// table, not alphabetical, so the two can be read side by side. Material is a
+// value type whose only compound field is a fixed array, so the returned slice
+// shares nothing with the catalog.
+func (s *Set) All() []Material {
+	if s == nil {
+		return nil
+	}
+	out := make([]Material, 0, len(s.order))
+	for _, id := range s.order {
+		out = append(out, s.byID[id])
+	}
+	return out
+}
+
+// IDs returns every material id in declaration order.
+func (s *Set) IDs() []string {
+	if s == nil {
+		return nil
+	}
+	return append([]string(nil), s.order...)
+}
+
+// Upsert validates m and adds or replaces it. Replacing keeps the material's
+// original position in the declaration order.
+func (s *Set) Upsert(m Material) error {
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	if s.byID == nil {
+		s.byID = map[string]Material{}
+	}
+	if _, exists := s.byID[m.ID]; !exists {
+		s.order = append(s.order, m.ID)
+	}
+	s.byID[m.ID] = m
+	return nil
+}
+
+func (s *Set) clone() *Set {
+	out := &Set{
+		version: s.version,
+		byID:    make(map[string]Material, len(s.byID)),
+		order:   append([]string(nil), s.order...),
+	}
+	for k, v := range s.byID {
+		out.byID[k] = v
+	}
+	return out
+}
+
+// seed is decoded once at init and never handed out directly.
+var seed = mustParseSeed()
+
+// Catalog returns an independent copy of the pinned v1 seed catalog. Mutating
+// the returned set cannot affect the seed or any other caller.
+func Catalog() *Set { return seed.clone() }
+
+// LoadJSON reads a catalog document and returns the seed catalog with that
+// document applied on top: ids already present are overridden, new ids are
+// added, and unmentioned seed materials survive.
+//
+// The pinned seed is never modified; overrides live only in the returned set.
+func LoadJSON(r io.Reader) (*Set, error) {
+	return apply(seed.clone(), r)
+}
+
+// document is the on-disk catalog format, shared by the embedded seed and by
+// external overrides.
+type document struct {
+	Version   string `json:"version"`
+	Materials []struct {
+		ID    string    `json:"id"`
+		Name  string    `json:"name"`
+		Alpha []float64 `json:"alpha"`
+	} `json:"materials"`
+}
+
+// apply decodes a catalog document from r onto set.
+func apply(set *Set, r io.Reader) (*Set, error) {
+	var doc document
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, &ValidationError{Reason: fmt.Sprintf("decoding catalog: %v", err)}
+	}
+
+	if doc.Version != "" {
+		set.version = doc.Version
+	}
+
+	declared := map[string]bool{}
+	for i, entry := range doc.Materials {
+		if declared[entry.ID] {
+			return nil, &ValidationError{ID: entry.ID, Reason: "declared more than once in the same document"}
+		}
+		declared[entry.ID] = true
+
+		// The band count is checked before the copy: a short array would
+		// silently leave the remaining bands at zero, i.e. perfectly
+		// reflective, which is a plausible-looking wrong answer.
+		if n := len(entry.Alpha); n != octave.Count {
+			return nil, &ValidationError{
+				ID: entry.ID,
+				Reason: fmt.Sprintf("material at index %d has %d alpha values, want exactly %d (bands 125..4k)",
+					i, n, octave.Count),
+			}
+		}
+
+		m := Material{ID: entry.ID, Name: entry.Name}
+		copy(m.Alpha[:], entry.Alpha)
+		if m.Name == "" {
+			m.Name = m.ID
+		}
+		if err := set.Upsert(m); err != nil {
+			return nil, err
+		}
+	}
+	return set, nil
+}
+
+func mustParseSeed() *Set {
+	set, err := apply(&Set{}, bytes.NewReader(seedJSON))
+	if err != nil {
+		// Unreachable in a working build: the seed is embedded from this
+		// package's own source tree and is covered by its own test.
+		panic(fmt.Sprintf("material: embedded seed catalog is invalid: %v", err))
+	}
+	if set.version != CatalogVersion {
+		panic(fmt.Sprintf("material: embedded seed declares version %q, want %q", set.version, CatalogVersion))
+	}
+	return set
+}
+
+// ValidationError reports a rejected material or catalog document.
+type ValidationError struct {
+	ID     string
+	Reason string
+}
+
+func (e *ValidationError) Error() string {
+	if e.ID == "" {
+		return "material catalog: " + e.Reason
+	}
+	return fmt.Sprintf("material %q: %s", e.ID, e.Reason)
+}
