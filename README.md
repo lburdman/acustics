@@ -74,6 +74,7 @@ Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 | `web` | minimal frontend |
 | `docs/adr` | architecture decision records (MADR) |
 | `docs/CATALOG_SOURCES.md` | provenance for every absorption coefficient |
+| `docs/ORCHESTRATION_PROMPT.md` | session prompt for delegating multi-agent work |
 
 ## How to read this repository
 
