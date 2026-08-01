@@ -15,7 +15,7 @@ is not `DONE`.
 | B4 | Modal core | DONE | 42a3861 | all goldens PASS incl. Y/Z overlap gate; ADR 0011 Bolt envelope |
 | B5 | Modal pressure field | DONE | 51893ab | goldens PASS; ADR 0012 no per-field rescaling |
 | B6 | Validation worker (Python) | TODO | — | deferrable |
-| B7 | HTTP API | TODO | — | |
+| B7 | HTTP API | DONE | d750501 | end-to-end golden PASS; all 4 PRD error cases; CalcEngine seam (ADR 0005) |
 | B8 | Minimal frontend | TODO | — | deferrable |
 
 The early vertical slice (`cmd/acli`, PRD §4) landed with B2: `make rt` prints

@@ -30,6 +30,10 @@ lint: ## gofmt check + go vet
 	fi
 	$(GO) vet $(PKGS)
 
+.PHONY: py-test
+py-test: ## Run the Python validation worker's tests (needs python3 + numpy)
+	python3 py-worker/test_worker.py
+
 .PHONY: validate
 validate: ## Run every PRD golden check and regenerate VALIDATION_REPORT.md
 	$(GO) run ./cmd/validate -out VALIDATION_REPORT.md

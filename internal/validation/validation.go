@@ -31,6 +31,7 @@ func Run(generatedAt time.Time) golden.Report {
 	checkB4(&r)
 	checkB5(&r)
 	checkB7(&r)
+	checkB6(&r)
 
 	return r
 }
