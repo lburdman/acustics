@@ -1,6 +1,6 @@
 {
-  "note": "PRD B3 comparison table for the reference room. RT_mid must decrease monotonically as treatment is added. Derived from the same catalog v1 alpha values as the B2 goldens.",
-  "catalogVersion": "v1",
+  "note": "PRD B3 comparison table for the reference room. RT_mid must decrease monotonically as treatment is added. Derived from the same catalog v1 alpha values as the B2 goldens. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "catalogVersion": "v2",
   "tolerancePct": 0.1,
   "rows": [
     {

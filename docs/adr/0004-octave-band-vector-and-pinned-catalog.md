@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted (B0).
+Accepted (B0). The versioning rule below was first exercised by
+[0014](0014-catalog-v2-researched-materials.md), which minted v2 (46 materials)
+while leaving v1 frozen and embedded.
 
 ## Context
 

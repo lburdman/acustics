@@ -1,7 +1,7 @@
 {
   "scenario": "untreated",
-  "note": "PRD 8 reference room with no acoustic treatment; every surface on its default material. PRD B2 states RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s at +/-5%.",
-  "catalogVersion": "v1",
+  "note": "PRD 8 reference room with no acoustic treatment; every surface on its default material. PRD B2 states RT_mid ~= 2.78 s and RT60[125] ~= 2.47 s at +/-5%. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "catalogVersion": "v2",
   "eyringRT60": [
     2.474275,
     3.087577,

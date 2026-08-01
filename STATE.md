@@ -104,6 +104,17 @@ as `internal/stats`. All twelve band-method pairs agree to within 1.06e-6 of the
 predicted +0.0707% Sabine-constant offset.
 [ADR 0013](docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md).
 
+### 7. The catalog is now v2, 46 materials
+
+PRD §7's seven are frozen as `v1` and still embedded; `v2` adds 39 researched
+materials and alters nothing. A test asserts every v1 coefficient survives
+unchanged, and `cmd/acli` emits byte-identical RT60 under both — the only test
+failures the switch produced were version-label assertions.
+
+The goldens' fixtures now record `catalogVersion: "v2"` with the same values as
+before. Provenance for all 46 is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOURCES.md).
+[ADR 0014](docs/adr/0014-catalog-v2-researched-materials.md).
+
 ## Not done, by design
 
 - **Air absorption (the `4mV` term)** — a declared physical assumption of the
@@ -112,6 +123,11 @@ predicted +0.0707% Sabine-constant offset.
 - **Ray tracing, image-source, FDTD, auralization, non-rectangular rooms** — out
   of scope (§1) and on the DO-NOT list (§9). The `CalcEngine` seam and
   `py-worker/CONTRACT.md` specify where such work would live if it arrives.
+- **Per-object absorption (audience per person)** — published audience data is in
+  m² (sabins) per person, not a dimensionless α. Ingesting it into an α catalog
+  would multiply it by an area and produce a confidently wrong RT60, so it was
+  excluded rather than converted. Use `seat_upholstered_occupied` over the
+  seating area. Real support needs a separate concept in the model.
 - **The amroc cross-check** — amroc has no API, so per PRD §6 the B4 goldens were
   derived to match its model and asserted against the tabulated values.
   Re-checking against the live tool is an optional human task.
@@ -124,4 +140,5 @@ predicted +0.0707% Sabine-constant offset.
   [`docs/TDD_EVIDENCE.md`](docs/TDD_EVIDENCE.md).
 - Architectural decisions were logged as ADRs at the moment they were taken, not
   reconstructed at the end: 0001–0007 in B0, 0008 in B1, 0009 and 0010 in B2,
-  0011 in B4, 0012 in B5, and 0013 when pyroomacoustics was added afterwards.
+  0011 in B4, 0012 in B5, then 0013 (pyroomacoustics) and 0014 (catalog v2)
+  afterwards.

@@ -1,0 +1,557 @@
+{
+  "version": "v2",
+  "materials": [
+    {
+      "id": "concrete_painted",
+      "name": "Painted concrete/plaster",
+      "alpha": [
+        0.01,
+        0.01,
+        0.02,
+        0.02,
+        0.02,
+        0.03
+      ]
+    },
+    {
+      "id": "glass_single",
+      "name": "Single glazing",
+      "alpha": [
+        0.35,
+        0.25,
+        0.18,
+        0.12,
+        0.07,
+        0.04
+      ]
+    },
+    {
+      "id": "door_wood",
+      "name": "Wooden door",
+      "alpha": [
+        0.14,
+        0.1,
+        0.08,
+        0.08,
+        0.08,
+        0.08
+      ]
+    },
+    {
+      "id": "carpet_thin",
+      "name": "Thin carpet on hard floor",
+      "alpha": [
+        0.02,
+        0.03,
+        0.05,
+        0.1,
+        0.3,
+        0.4
+      ]
+    },
+    {
+      "id": "foam_50",
+      "name": "50 mm acoustic foam",
+      "alpha": [
+        0.1,
+        0.25,
+        0.6,
+        0.85,
+        0.95,
+        0.98
+      ]
+    },
+    {
+      "id": "mineralwool_panel_50",
+      "name": "50 mm fabric-wrapped mineral-wool panel",
+      "alpha": [
+        0.2,
+        0.55,
+        0.85,
+        0.95,
+        0.9,
+        0.85
+      ]
+    },
+    {
+      "id": "curtain_medium",
+      "name": "Medium curtain (1.5x pleat)",
+      "alpha": [
+        0.07,
+        0.31,
+        0.49,
+        0.75,
+        0.7,
+        0.6
+      ]
+    },
+    {
+      "id": "concrete_bare",
+      "name": "Bare rough concrete",
+      "alpha": [
+        0.02,
+        0.03,
+        0.03,
+        0.03,
+        0.04,
+        0.07
+      ]
+    },
+    {
+      "id": "concrete_block_porous",
+      "name": "Porous concrete block, unfinished",
+      "alpha": [
+        0.05,
+        0.05,
+        0.05,
+        0.08,
+        0.14,
+        0.2
+      ]
+    },
+    {
+      "id": "concrete_block_painted",
+      "name": "Painted concrete block",
+      "alpha": [
+        0.1,
+        0.05,
+        0.06,
+        0.07,
+        0.09,
+        0.08
+      ]
+    },
+    {
+      "id": "brick_bare",
+      "name": "Bare unglazed brickwork",
+      "alpha": [
+        0.03,
+        0.03,
+        0.03,
+        0.04,
+        0.05,
+        0.07
+      ]
+    },
+    {
+      "id": "brick_painted",
+      "name": "Painted brickwork",
+      "alpha": [
+        0.01,
+        0.01,
+        0.02,
+        0.02,
+        0.02,
+        0.03
+      ]
+    },
+    {
+      "id": "plasterboard_studs",
+      "name": "12.5 mm plasterboard on studs with cavity",
+      "alpha": [
+        0.29,
+        0.1,
+        0.05,
+        0.04,
+        0.07,
+        0.09
+      ]
+    },
+    {
+      "id": "wood_panelling",
+      "name": "12 mm wood panelling on 25 mm battens",
+      "alpha": [
+        0.31,
+        0.33,
+        0.14,
+        0.1,
+        0.1,
+        0.12
+      ]
+    },
+    {
+      "id": "plywood_panel",
+      "name": "10 mm plywood panel",
+      "alpha": [
+        0.28,
+        0.22,
+        0.17,
+        0.09,
+        0.1,
+        0.11
+      ]
+    },
+    {
+      "id": "marble_tile",
+      "name": "Marble, terrazzo or glazed ceramic tile",
+      "alpha": [
+        0.01,
+        0.01,
+        0.01,
+        0.01,
+        0.02,
+        0.02
+      ]
+    },
+    {
+      "id": "vinyl_on_concrete",
+      "name": "Vinyl or linoleum on concrete",
+      "alpha": [
+        0.02,
+        0.03,
+        0.03,
+        0.03,
+        0.03,
+        0.02
+      ]
+    },
+    {
+      "id": "plaster_gypsum_ceiling",
+      "name": "Gypsum/lime plaster on lath",
+      "alpha": [
+        0.14,
+        0.1,
+        0.06,
+        0.05,
+        0.04,
+        0.03
+      ]
+    },
+    {
+      "id": "carpet_heavy",
+      "name": "Heavy carpet on concrete",
+      "alpha": [
+        0.02,
+        0.06,
+        0.14,
+        0.37,
+        0.6,
+        0.65
+      ]
+    },
+    {
+      "id": "carpet_thick_underlay",
+      "name": "Heavy carpet on 1.35 kg/m2 hair-felt underlay",
+      "alpha": [
+        0.08,
+        0.24,
+        0.57,
+        0.69,
+        0.71,
+        0.73
+      ]
+    },
+    {
+      "id": "wood_floor_joists",
+      "name": "Wooden floor on joists",
+      "alpha": [
+        0.15,
+        0.11,
+        0.1,
+        0.07,
+        0.06,
+        0.07
+      ]
+    },
+    {
+      "id": "parquet_concrete",
+      "name": "Parquet in asphalt on concrete",
+      "alpha": [
+        0.04,
+        0.04,
+        0.07,
+        0.06,
+        0.06,
+        0.07
+      ]
+    },
+    {
+      "id": "cork_tiles_25",
+      "name": "25 mm cork tiles on solid backing",
+      "alpha": [
+        0.05,
+        0.1,
+        0.2,
+        0.55,
+        0.6,
+        0.55
+      ]
+    },
+    {
+      "id": "glass_double",
+      "name": "Double glazing (2-3 mm panes, 10 mm gap)",
+      "alpha": [
+        0.15,
+        0.05,
+        0.03,
+        0.03,
+        0.02,
+        0.02
+      ]
+    },
+    {
+      "id": "glass_plate_6",
+      "name": "Heavy plate glass (6 mm)",
+      "alpha": [
+        0.18,
+        0.06,
+        0.04,
+        0.03,
+        0.02,
+        0.02
+      ]
+    },
+    {
+      "id": "mineralwool_panel_25",
+      "name": "25 mm stone-wool slab (45 kg/m3), direct to wall",
+      "alpha": [
+        0.1,
+        0.25,
+        0.6,
+        0.77,
+        0.95,
+        1.0
+      ]
+    },
+    {
+      "id": "mineralwool_panel_100",
+      "name": "100 mm dense stone-wool slab (140 kg/m3), direct to wall",
+      "alpha": [
+        0.66,
+        0.85,
+        1.0,
+        0.96,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "id": "glasswool_board_50",
+      "name": "50 mm rigid glass-wool board (48 kg/m3)",
+      "alpha": [
+        0.17,
+        0.86,
+        1.0,
+        1.0,
+        1.0,
+        0.98
+      ]
+    },
+    {
+      "id": "foam_25",
+      "name": "25 mm acoustic foam wedge",
+      "alpha": [
+        0.1,
+        0.13,
+        0.3,
+        0.68,
+        0.94,
+        1.0
+      ]
+    },
+    {
+      "id": "foam_100",
+      "name": "100 mm acoustic foam wedge",
+      "alpha": [
+        0.31,
+        0.85,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "id": "melamine_foam_20",
+      "name": "20 mm melamine foam panel",
+      "alpha": [
+        0.08,
+        0.18,
+        0.41,
+        0.69,
+        0.84,
+        0.87
+      ]
+    },
+    {
+      "id": "polyester_panel_25",
+      "name": "25 mm polyester (PET) acoustic panel",
+      "alpha": [
+        0.15,
+        0.45,
+        0.85,
+        1.0,
+        1.0,
+        0.95
+      ]
+    },
+    {
+      "id": "polyester_panel_50",
+      "name": "50 mm polyester (PET) acoustic panel",
+      "alpha": [
+        0.3,
+        0.75,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "id": "perforated_panel_absorber",
+      "name": "12 mm perforated plywood (11% open) over 60 mm fibreglass",
+      "alpha": [
+        0.4,
+        0.9,
+        0.8,
+        0.5,
+        0.4,
+        0.3
+      ]
+    },
+    {
+      "id": "woodwool_board_25",
+      "name": "25 mm wood-wool cement board on concrete",
+      "alpha": [
+        0.1,
+        0.15,
+        0.3,
+        0.65,
+        0.95,
+        0.85
+      ]
+    },
+    {
+      "id": "woodwool_board_35",
+      "name": "35 mm wood-wool cement board on concrete",
+      "alpha": [
+        0.1,
+        0.25,
+        0.45,
+        0.85,
+        0.85,
+        0.9
+      ]
+    },
+    {
+      "id": "bass_trap_membrane",
+      "name": "6 mm plywood membrane, 75 mm cavity with batt",
+      "alpha": [
+        0.6,
+        0.3,
+        0.1,
+        0.09,
+        0.09,
+        0.09
+      ]
+    },
+    {
+      "id": "panel_absorber_airgap",
+      "name": "20 mm melamine foam over 200 mm air gap",
+      "alpha": [
+        0.27,
+        0.6,
+        0.8,
+        0.66,
+        0.88,
+        0.88
+      ]
+    },
+    {
+      "id": "ceiling_tile_mineral",
+      "name": "Mineral-fibre suspended ceiling tile, 400 mm plenum",
+      "alpha": [
+        0.32,
+        0.33,
+        0.67,
+        0.97,
+        0.96,
+        0.93
+      ]
+    },
+    {
+      "id": "ceiling_tile_glasswool",
+      "name": "Glass-wool suspended ceiling tile, 200 mm plenum",
+      "alpha": [
+        0.5,
+        0.9,
+        1.0,
+        0.9,
+        1.0,
+        0.95
+      ]
+    },
+    {
+      "id": "ceiling_gypsum_perforated",
+      "name": "22 mm perforated gypsum ceiling tile (17% open)",
+      "alpha": [
+        0.45,
+        0.7,
+        0.8,
+        0.8,
+        0.65,
+        0.45
+      ]
+    },
+    {
+      "id": "curtain_heavy",
+      "name": "Heavy velour curtain (610 g/m2), draped to half area",
+      "alpha": [
+        0.14,
+        0.35,
+        0.55,
+        0.72,
+        0.7,
+        0.65
+      ]
+    },
+    {
+      "id": "curtain_light",
+      "name": "Light velour curtain (338 g/m2), hung flat on wall",
+      "alpha": [
+        0.03,
+        0.04,
+        0.11,
+        0.17,
+        0.24,
+        0.35
+      ]
+    },
+    {
+      "id": "seat_upholstered_empty",
+      "name": "Well-upholstered seating area, unoccupied",
+      "alpha": [
+        0.44,
+        0.6,
+        0.77,
+        0.84,
+        0.82,
+        0.7
+      ]
+    },
+    {
+      "id": "seat_upholstered_occupied",
+      "name": "Upholstered seating area, fully occupied",
+      "alpha": [
+        0.52,
+        0.68,
+        0.85,
+        0.97,
+        0.93,
+        0.85
+      ]
+    },
+    {
+      "id": "pew_wood_occupied",
+      "name": "Wooden pews, fully occupied",
+      "alpha": [
+        0.57,
+        0.61,
+        0.75,
+        0.86,
+        0.91,
+        0.86
+      ]
+    }
+  ]
+}

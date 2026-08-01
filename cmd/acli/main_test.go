@@ -18,7 +18,7 @@ func TestReferenceRoomOutputCarriesTheGeometryAndBothMethods(t *testing.T) {
 		"3.00 x 2.70 x 2.63", // the reference room
 		"21.303",             // V
 		"46.182",             // S_total
-		"Catalog v1",         // pinned catalog (ADR 0004)
+		"Catalog v2",         // pinned catalog (ADR 0004)
 		"Sabine", "Eyring",
 		"2.784", // RT_mid Eyring, the PRD B2 golden
 		"2.821", // RT_mid Sabine

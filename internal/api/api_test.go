@@ -88,8 +88,8 @@ func TestGoldenB7AnalyzeReproducesTheCoreNumbers(t *testing.T) {
 	if got.SchroederHz < 700 || got.SchroederHz > 740 {
 		t.Errorf("schroederHz = %v, want ~722 (B4 golden)", got.SchroederHz)
 	}
-	if got.CatalogVersion != "v1" {
-		t.Errorf("catalogVersion = %q, want %q", got.CatalogVersion, "v1")
+	if got.CatalogVersion != "v2" {
+		t.Errorf("catalogVersion = %q, want %q", got.CatalogVersion, "v2")
 	}
 }
 
@@ -248,11 +248,11 @@ func TestMaterialsReturnsTheCatalog(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	got := decode[api.MaterialsResponse](t, rec)
-	if got.Version != "v1" {
-		t.Errorf("version = %q, want v1", got.Version)
+	if got.Version != "v2" {
+		t.Errorf("version = %q, want v2", got.Version)
 	}
-	if len(got.Materials) != 7 {
-		t.Fatalf("got %d materials, want 7", len(got.Materials))
+	if len(got.Materials) != 46 {
+		t.Fatalf("got %d materials, want 46", len(got.Materials))
 	}
 	for _, m := range got.Materials {
 		if len(m.Alpha) != 6 {

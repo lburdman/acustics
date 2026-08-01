@@ -1,7 +1,7 @@
 {
   "scenario": "carpet+6 panels",
-  "note": "Thin carpet on the floor and 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). The window is still bare glass.",
-  "catalogVersion": "v1",
+  "note": "Thin carpet on the floor and 4.33 m2 of 50 mm mineral wool (2.5 ceiling + 1.83 wall). The window is still bare glass. Values are unchanged from catalog v1: v2 only ADDS materials, and a test asserts every v1 coefficient survives byte-for-byte (ADR 0014).",
+  "catalogVersion": "v2",
   "eyringRT60": [
     1.473952,
     0.91567,

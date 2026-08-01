@@ -60,7 +60,7 @@ Eyring  2.47   3.09   2.51   2.78   3.06   2.30     2.784 s
 | `cmd/validate` | golden-check runner, writes `VALIDATION_REPORT.md` |
 | `internal/octave` | the fixed 6-band grid and its value vector |
 | `internal/geom` | room, surfaces, apertures, net areas |
-| `internal/material` | pinned absorption catalog (`v1`) + JSON override loader |
+| `internal/material` | pinned absorption catalog (`v1` frozen, `v2` default) + JSON override loader |
 | `internal/stats` | Sabine and Eyring RT60 |
 | `internal/modal` | eigenmodes, classification, Schröder, overlaps, proportions |
 | `internal/compare` | multi-scenario comparison |
@@ -73,6 +73,7 @@ Eyring  2.47   3.09   2.51   2.78   3.06   2.30     2.784 s
 | `py-worker` | optional Python validation worker + its JSON contract |
 | `web` | minimal frontend |
 | `docs/adr` | architecture decision records (MADR) |
+| `docs/CATALOG_SOURCES.md` | provenance for every absorption coefficient |
 
 ## How to read this repository
 
@@ -90,7 +91,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0013 were added as the decisions were made, not
+   first line of code; 0007–0014 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.
@@ -146,10 +147,18 @@ A failing golden is reported as a failure and never resolved by widening its
 tolerance or deleting the test. Where the PRD and the arithmetic disagree, both
 are recorded and an ADR explains which one is wrong.
 
-The material catalog is pinned at `v1`
+The material catalog is versioned and pinned
 ([ADR 0004](docs/adr/0004-octave-band-vector-and-pinned-catalog.md)) because
-every RT60 golden is the arithmetic consequence of its α values. Changing one
-means minting `v2` and recomputing the affected goldens deliberately.
+every RT60 golden is the arithmetic consequence of its α values. `v2` is the
+default — 46 materials — and `v1`, the PRD §7 seven, stays frozen and embedded so
+results recorded against it remain reproducible. A test asserts that v2 carries
+every v1 coefficient unchanged, which is what lets the catalog grow without any
+golden silently measuring a different room
+([ADR 0014](docs/adr/0014-catalog-v2-researched-materials.md)).
+
+Provenance for all 46 materials — publication, measurement standard, and every
+clamped value — is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOURCES.md). No
+coefficient was interpolated, estimated or invented.
 
 ### The external oracle
 

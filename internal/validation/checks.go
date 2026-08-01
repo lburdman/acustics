@@ -44,9 +44,11 @@ func checkB1(r *golden.Report) {
 		golden.RelPct(0.001),
 		"m²", "an aperture relocates area out of its wall, it never adds any")
 
-	r.Int("B1", "Materials in the pinned catalog", 7, len(material.Catalog().All()))
-	r.Bool("B1", "Catalog version is the pinned v1",
+	r.Int("B1", "Materials in the pinned catalog", 46, len(material.Catalog().All()))
+	r.Int("B1", "Materials in the frozen v1 reference", 7, len(material.CatalogV1().All()))
+	r.Bool("B1", "Catalog version is the pinned default",
 		true, material.Catalog().Version() == material.CatalogVersion)
+	r.Bool("B1", "v2 carries every v1 coefficient unchanged", true, v2ExtendsV1())
 }
 
 // checkB2 — PRD B2: statistical RT60, Sabine and Eyring.
@@ -369,4 +371,21 @@ func callAPI(h http.Handler, method, path, body string) *httptest.ResponseRecord
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+// v2ExtendsV1 reports whether every coefficient of the frozen v1 catalog
+// survives unchanged in the default catalog.
+//
+// Every RT60 golden in this repository is the arithmetic consequence of the v1
+// values, so this is the property that lets the catalog grow without any golden
+// silently measuring a different room (ADR 0014).
+func v2ExtendsV1() bool {
+	v2 := material.Catalog()
+	for _, want := range material.CatalogV1().All() {
+		got, ok := v2.Get(want.ID)
+		if !ok || got.Alpha != want.Alpha {
+			return false
+		}
+	}
+	return true
 }

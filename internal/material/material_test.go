@@ -8,15 +8,86 @@ import (
 	"github.com/mburdman/acustics/internal/octave"
 )
 
-func TestCatalogVersionIsPinnedToV1(t *testing.T) {
+func TestCatalogVersionIsPinned(t *testing.T) {
 	// ADR 0004: the goldens are the arithmetic consequence of these alpha
 	// values. The version is asserted so a catalog edit cannot silently
 	// invalidate every RT60 golden in the repository.
-	if got, want := material.CatalogVersion, "v1"; got != want {
+	if got, want := material.CatalogVersion, "v2"; got != want {
 		t.Fatalf("CatalogVersion = %q, want %q", got, want)
 	}
 	if got := material.Catalog().Version(); got != material.CatalogVersion {
 		t.Fatalf("Catalog().Version() = %q, want %q", got, material.CatalogVersion)
+	}
+	if got := material.CatalogV1().Version(); got != "v1" {
+		t.Fatalf("CatalogV1().Version() = %q, want %q", got, "v1")
+	}
+}
+
+// The load-bearing guarantee of ADR 0014: v2 ADDS materials and alters none.
+//
+// Every RT60 golden in this repository is the arithmetic consequence of the v1
+// coefficients. If v2 moved even one of them by 0.01 the goldens would be
+// silently measuring a different room, and the failure would look like a
+// physics regression rather than a data edit. This test is what makes "v2
+// extends v1" a checked fact instead of a claim in a commit message.
+func TestV2CarriesEveryV1CoefficientUnchanged(t *testing.T) {
+	v1, v2 := material.CatalogV1(), material.Catalog()
+
+	for _, want := range v1.All() {
+		got, ok := v2.Get(want.ID)
+		if !ok {
+			t.Errorf("material %q present in v1 is missing from v2", want.ID)
+			continue
+		}
+		if got.Alpha != want.Alpha {
+			t.Errorf("material %q: v1 alpha %v, v2 alpha %v — v2 must not alter a published coefficient",
+				want.ID, want.Alpha, got.Alpha)
+		}
+		if got.Name != want.Name {
+			t.Errorf("material %q: v1 name %q, v2 name %q", want.ID, want.Name, got.Name)
+		}
+	}
+
+	// v1 must also remain exactly seven materials: it is a frozen reference for
+	// reproducing archived results, not a living document.
+	if got := len(v1.All()); got != 7 {
+		t.Errorf("v1 holds %d materials, want exactly the 7 of PRD §7", got)
+	}
+}
+
+// Every material in the catalog, at every band, must be a usable absorption
+// fraction. Published reverberation-room tables routinely exceed 1.0 through
+// edge diffraction, so this is the guard that those artefacts were clamped
+// before ingestion rather than carried in (ADR 0014).
+func TestEveryCatalogedMaterialIsPhysicallyValid(t *testing.T) {
+	for _, set := range []*material.Set{material.Catalog(), material.CatalogV1()} {
+		for _, m := range set.All() {
+			if err := m.Validate(); err != nil {
+				t.Errorf("catalog %s: %v", set.Version(), err)
+			}
+			if m.Name == "" || m.Name == m.ID {
+				t.Errorf("catalog %s: material %q has no human-readable name", set.Version(), m.ID)
+			}
+		}
+	}
+}
+
+// A catalog this size is easy to extend carelessly. Absorption is a fraction,
+// so a value of exactly 0 across every band would be a perfect mirror and
+// almost certainly a data-entry hole rather than a measurement — most often the
+// literal 0.00 placeholders that some published tables use for bands they never
+// measured (see docs/CATALOG_SOURCES.md).
+func TestNoCatalogedMaterialIsSilentlyAllZero(t *testing.T) {
+	for _, m := range material.Catalog().All() {
+		allZero := true
+		for _, b := range octave.Bands() {
+			if m.Alpha[b] != 0 {
+				allZero = false
+			}
+		}
+		if allZero {
+			t.Errorf("material %q absorbs nothing in any band; that is a placeholder, not a measurement", m.ID)
+		}
 	}
 }
 
@@ -45,8 +116,73 @@ func TestSeedCatalogMatchesThePRDTable(t *testing.T) {
 			t.Errorf("material %q has no display name", id)
 		}
 	}
-	if got, want := len(c.All()), len(want); got != want {
-		t.Errorf("catalog holds %d materials, want exactly %d", got, want)
+	// The PRD §7 seven must still be present in the default catalog, unchanged.
+	if len(c.All()) < len(want) {
+		t.Errorf("catalog holds %d materials, want at least the %d of PRD §7", len(c.All()), len(want))
+	}
+}
+
+func TestDefaultCatalogHoldsTheResearchedAdditions(t *testing.T) {
+	c := material.Catalog()
+	if got, want := len(c.All()), 46; got != want {
+		t.Fatalf("catalog holds %d materials, want %d (7 from PRD §7 + 39 researched)", got, want)
+	}
+	// Spot-check one addition per category against its published row.
+	for id, want := range map[string]octave.Values{
+		"carpet_heavy":          {0.02, 0.06, 0.14, 0.37, 0.60, 0.65},
+		"brick_bare":            {0.03, 0.03, 0.03, 0.04, 0.05, 0.07},
+		"glass_double":          {0.15, 0.05, 0.03, 0.03, 0.02, 0.02},
+		"ceiling_tile_mineral":  {0.32, 0.33, 0.67, 0.97, 0.96, 0.93},
+		"curtain_heavy":         {0.14, 0.35, 0.55, 0.72, 0.70, 0.65},
+		"bass_trap_membrane":    {0.60, 0.30, 0.10, 0.09, 0.09, 0.09},
+		"mineralwool_panel_100": {0.66, 0.85, 1.00, 0.96, 1.00, 1.00},
+	} {
+		m, ok := c.Get(id)
+		if !ok {
+			t.Errorf("material %q missing", id)
+			continue
+		}
+		if m.Alpha != want {
+			t.Errorf("material %q alpha = %v, want %v", id, m.Alpha, want)
+		}
+	}
+}
+
+// A membrane absorber works by resonance, not porosity: it absorbs at LOW
+// frequency and reflects above. Getting this backwards is the classic
+// data-entry error for bass traps, and it would make the tool recommend the
+// exact opposite treatment for a boomy room.
+func TestBassTrapAbsorbsLowFrequenciesNotHigh(t *testing.T) {
+	m, ok := material.Catalog().Get("bass_trap_membrane")
+	if !ok {
+		t.Fatal("bass_trap_membrane missing")
+	}
+	if m.Alpha[octave.B125] <= m.Alpha[octave.B4k] {
+		t.Fatalf("bass trap absorbs %v at 125 Hz and %v at 4 kHz; a membrane absorber must do the reverse",
+			m.Alpha[octave.B125], m.Alpha[octave.B4k])
+	}
+}
+
+// Porous absorbers do the opposite, and thicker ones reach lower. Anything that
+// violates this ordering is almost certainly a transcription slip.
+func TestPorousAbsorbersImproveWithThickness(t *testing.T) {
+	for _, family := range [][2]string{
+		{"foam_25", "foam_100"},
+		{"mineralwool_panel_25", "mineralwool_panel_100"},
+		{"polyester_panel_25", "polyester_panel_50"},
+		{"woodwool_board_25", "woodwool_board_35"},
+	} {
+		thin, ok1 := material.Catalog().Get(family[0])
+		thick, ok2 := material.Catalog().Get(family[1])
+		if !ok1 || !ok2 {
+			t.Errorf("family %v: missing material", family)
+			continue
+		}
+		// Low frequency is where thickness buys the most.
+		if thick.Alpha[octave.B125] < thin.Alpha[octave.B125] {
+			t.Errorf("%s absorbs %v at 125 Hz but the thinner %s absorbs %v",
+				family[1], thick.Alpha[octave.B125], family[0], thin.Alpha[octave.B125])
+		}
 	}
 }
 

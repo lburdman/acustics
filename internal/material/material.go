@@ -1,13 +1,17 @@
 // Package material holds the absorption-coefficient catalog: for each material,
 // one absorption coefficient alpha per octave band.
 //
-// The seed catalog is PRD §7 and is pinned at version "v1" (ADR 0004). It is
-// embedded in the binary rather than fetched, so the core has no network or
-// filesystem dependency at rest, and it is stored as JSON rather than as a Go
-// literal so that the seed and any external override travel the same decoding
-// and validation path. An alpha value in v1 is not editable: changing one
-// changes every RT60 golden derived from it, which is a deliberate, versioned
-// act rather than a tweak.
+// The catalog is versioned and pinned (ADR 0004). v1 is PRD §7 verbatim — seven
+// materials. v2 is the default: the same seven, coefficient for coefficient,
+// plus 39 researched additions (ADR 0014). Both are embedded, so the core has no
+// network or filesystem dependency at rest, and both are stored as JSON rather
+// than as Go literals so the seeds and any external override travel the same
+// decoding and validation path.
+//
+// A published alpha value is not editable in place. Changing one changes every
+// RT60 golden derived from it, so it is a deliberate, versioned act — mint a new
+// version, leave the old one embedded — rather than a tweak. Provenance for
+// every coefficient is in docs/CATALOG_SOURCES.md.
 package material
 
 import (
@@ -21,11 +25,21 @@ import (
 	"github.com/mburdman/acustics/internal/octave"
 )
 
-// CatalogVersion is the pinned version of the embedded seed catalog.
-const CatalogVersion = "v1"
+// CatalogVersion is the pinned version of the default embedded catalog.
+const CatalogVersion = "v2"
+
+// CatalogVersionV1 is the original pinned catalog: the seven materials of PRD
+// §7 and nothing else. It stays embedded and reachable through [CatalogV1] so a
+// result recorded against v1 can still be reproduced exactly, and so the claim
+// that v2 extends v1 without altering it is machine-checked rather than
+// asserted (ADR 0014).
+const CatalogVersionV1 = "v1"
+
+//go:embed catalog_v2.json
+var seedJSON []byte
 
 //go:embed catalog_v1.json
-var seedJSON []byte
+var seedV1JSON []byte
 
 // Material is one surface finish and its absorption per octave band.
 type Material struct {
@@ -130,12 +144,21 @@ func (s *Set) clone() *Set {
 	return out
 }
 
-// seed is decoded once at init and never handed out directly.
-var seed = mustParseSeed()
+// The catalogs are decoded once at init and never handed out directly.
+var (
+	seed   = mustParseSeed(seedJSON, CatalogVersion)
+	seedV1 = mustParseSeed(seedV1JSON, CatalogVersionV1)
+)
 
-// Catalog returns an independent copy of the pinned v1 seed catalog. Mutating
-// the returned set cannot affect the seed or any other caller.
+// Catalog returns an independent copy of the default pinned catalog (v2).
+// Mutating the returned set cannot affect the seed or any other caller.
 func Catalog() *Set { return seed.clone() }
+
+// CatalogV1 returns an independent copy of the original seven-material catalog.
+//
+// It exists so an analysis recorded against v1 stays reproducible, and so a
+// test can prove that v2 carries every v1 coefficient unchanged.
+func CatalogV1() *Set { return seedV1.clone() }
 
 // LoadJSON reads a catalog document and returns the seed catalog with that
 // document applied on top: ids already present are overridden, new ids are
@@ -200,15 +223,15 @@ func apply(set *Set, r io.Reader) (*Set, error) {
 	return set, nil
 }
 
-func mustParseSeed() *Set {
-	set, err := apply(&Set{}, bytes.NewReader(seedJSON))
+func mustParseSeed(raw []byte, wantVersion string) *Set {
+	set, err := apply(&Set{}, bytes.NewReader(raw))
 	if err != nil {
 		// Unreachable in a working build: the seed is embedded from this
 		// package's own source tree and is covered by its own test.
-		panic(fmt.Sprintf("material: embedded seed catalog is invalid: %v", err))
+		panic(fmt.Sprintf("material: embedded seed catalog %q is invalid: %v", wantVersion, err))
 	}
-	if set.version != CatalogVersion {
-		panic(fmt.Sprintf("material: embedded seed declares version %q, want %q", set.version, CatalogVersion))
+	if set.version != wantVersion {
+		panic(fmt.Sprintf("material: embedded seed declares version %q, want %q", set.version, wantVersion))
 	}
 	return set
 }

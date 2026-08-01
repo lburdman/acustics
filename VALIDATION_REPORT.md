@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-01 14:41:39 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-01 14:59:34 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.
@@ -45,7 +45,7 @@ produced by *different* models -- a statistical RT60 against an image-source
 RT60 -- where a tolerance would measure nothing. They are reported for
 orientation and never gate a batch (ADR 0006).
 
-**1 GOLDEN CHECK(S) FAILING** — 76 gating checks, 75 passing, 1 failing, plus 3 informational reference(s).
+**1 GOLDEN CHECK(S) FAILING** — 78 gating checks, 77 passing, 1 failing, plus 3 informational reference(s).
 
 ## Golden checks
 
@@ -57,8 +57,10 @@ orientation and never gate a batch (ADR 0006).
 | B1 | Ceiling area | 8.1 m² | 8.1 m² | ±0.5% | +0.000% | PASS |
 | B1 | Net wall area (apertures subtracted) | 26.56 m² | 26.558 m² | ±0.5% | -0.008% | PASS |
 | B1 | Area conservation: S_total equals the bare enclosure <br><sub>an aperture relocates area out of its wall, it never adds any</sub> | 46.182 m² | 46.182 m² | ±0.001% | +0.000% | PASS |
-| B1 | Materials in the pinned catalog | 7 | 7 | exact | — | PASS |
-| B1 | Catalog version is the pinned v1 | true | true | exact | — | PASS |
+| B1 | Materials in the pinned catalog | 46 | 46 | exact | — | PASS |
+| B1 | Materials in the frozen v1 reference | 7 | 7 | exact | — | PASS |
+| B1 | Catalog version is the pinned default | true | true | exact | — | PASS |
+| B1 | v2 carries every v1 coefficient unchanged | true | true | exact | — | PASS |
 | B2 | RT_mid untreated (Eyring) | 2.78 s | 2.78352 s | ±5% | +0.127% | PASS |
 | B2 | RT60[125] untreated (Eyring) | 2.47 s | 2.47428 s | ±5% | +0.173% | PASS |
 | B2 | RT_mid optimal (Eyring) <br><sub>PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; 5.19 m² would be required. See ADR 0010.</sub> | 0.4 s | 0.44771 s | ±8% | +11.928% | **FAIL** |
