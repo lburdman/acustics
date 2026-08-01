@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Acoustics</title>
+<!--
+  Deliberately plain (PRD §B8: "understandable, nothing more"). No framework, no
+  build step, no dependencies. One file, served statically by cmd/server.
+
+  The one thing worth care here is the mode heatmap. It renders the standing-wave
+  pressure field on a FIXED [-1, 1] colour scale, never rescaled to the field's
+  own range — see ADR 0012. A mode whose cut plane lands on a node is genuinely
+  flat zero, and the page says so rather than showing invented contrast.
+-->
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>Room Acoustics</h1>
+<p class="lede">
+  Reverberation time and modal analysis for a rectangular room.
+  Below the <b>Schröder frequency</b> read the modes; above it read the RT60.
+  The two are different physical models and are never blended.
+</p>
+
+<section>
+  <h2>Room</h2>
+  <form id="room-form">
+    <div class="row">
+      <label>Length L<sub>x</sub> (m) <input type="number" id="lx" value="3.0" step="0.01" min="0.1"></label>
+      <label>Width L<sub>y</sub> (m) <input type="number" id="ly" value="2.7" step="0.01" min="0.1"></label>
+      <label>Height L<sub>z</sub> (m) <input type="number" id="lz" value="2.63" step="0.01" min="0.1"></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="has-door" checked> Door 0.62 × 2.0 m on wall A</label>
+      <label><input type="checkbox" id="has-window" checked> Window 1.82 × 1.2 m on wall B</label>
+    </div>
+    <div class="row">
+      <label>Modal ceiling f<sub>max</sub> (Hz) <input type="number" id="fmax" value="300" step="10" min="20"></label>
+    </div>
+  </form>
+</section>
+
+<section>
+  <h2>Materials</h2>
+  <p class="hint">
+    Leave a surface unassigned to keep its default finish. An area smaller than
+    the surface treats only part of it; the remainder keeps the default.
+  </p>
+  <table id="assignments">
+    <thead>
+      <tr><th>Surface</th><th>Material</th><th>Area (m², blank = all of it)</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <button type="button" id="analyze">Analyse</button>
+  <span id="status" role="status"></span>
+</section>
+
+<div id="error" class="error" hidden></div>
+
+<section id="results" hidden>
+  <h2>Reverberation time</h2>
+  <table id="rt60">
+    <thead>
+      <tr><th>Method</th><th>125</th><th>250</th><th>500</th><th>1k</th><th>2k</th><th>4k</th><th>RT<sub>mid</sub></th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <p class="summary" id="summary"></p>
+
+  <h2>Room proportions</h2>
+  <p id="proportion"></p>
+
+  <h2>Modes</h2>
+  <p class="hint">
+    Axial modes carry the most energy and cause the most trouble. Highlighted
+    rows are modes within 5% of a neighbour: they sum into a single audible peak.
+    Select one to see its standing-wave field.
+  </p>
+  <div class="scroll">
+    <table id="modes">
+      <thead>
+        <tr><th>n<sub>x</sub></th><th>n<sub>y</sub></th><th>n<sub>z</sub></th><th>Hz</th><th>Type</th><th>Weight</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <h2>Pressure field <span id="field-title" class="muted"></span></h2>
+  <div class="row">
+    <label>Cut plane z (m) <input type="range" id="plane" min="0" max="2.63" step="0.01" value="1.315"></label>
+    <output id="plane-value">1.315</output>
+  </div>
+  <canvas id="field" width="256" height="256"></canvas>
+  <div class="legend">
+    <span>−1</span><span class="bar"></span><span>+1</span>
+    <span class="muted">fixed scale, never normalised per field</span>
+  </div>
+  <p id="field-note" class="note"></p>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

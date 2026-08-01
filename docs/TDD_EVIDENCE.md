@@ -250,3 +250,63 @@ The four PRD error cases, each asserted for status and code:
 | aperture exceeds its wall | 400 | APERTURE_EXCEEDS_WALL |
 | unknown materialId | 422 | UNKNOWN_MATERIAL |
 | fMaxHz <= 0 | 400 | INVALID_FMAX |
+
+---
+
+## B6 — validation worker
+
+The worker is exercised by its own suite (`make py-test`, 23 tests) and by the
+Go-side cross-check in `internal/oracle`.
+
+### RED
+
+```
+$ go test ./internal/oracle/
+github.com/mburdman/acustics/internal/oracle: no non-test Go files in .../internal/oracle
+FAIL	github.com/mburdman/acustics/internal/oracle [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/oracle/ -v
+--- PASS: TestExternalOracleAgreesOnEveryModalFrequency (0.14s)
+    external oracle: independent
+--- PASS: TestExternalOracleAgreesOnACube (0.14s)
+--- PASS: TestWorkerErrorsSurfaceAsTypedErrors (0.05s)
+ok  	github.com/mburdman/acustics/internal/oracle	1.171s
+
+$ make py-test
+Ran 23 tests in 2.477s
+OK
+```
+
+Cross-check result: the external oracle agrees on all 92 modes with a worst-case
+frequency disagreement of **0.0 Hz**, and on the census 13/42/37, the indices
+and the classification of every mode.
+
+`pyroomacoustics` is not installed on this machine, so the oracle that ran was
+the worker's own numpy implementation (`oracle: independent`). That is a second
+implementation in a second language written from the eigenvalue equation, but
+not a third-party tool — and the response says so, so the validation report
+prints it rather than implying more than was checked.
+
+RT60 is deliberately not cross-compared (ADR 0006).
+
+---
+
+## B8 — minimal frontend
+
+No automated tests: it is static HTML/CSS/JS with no build step, and PRD §B8
+scopes it to "understandable, nothing more". Verified by serving it:
+
+```
+$ go run ./cmd/server
+index.html: 200   app.js: 200   style.css: 200
+GET /api/mode-field?...&nx=1&plane=1.315&gridW=8&gridH=8  -> 200
+mode (1,0,0) freq 57.17 nodal False
+row0: [1, 0.901, 0.623, 0.223, -0.223, -0.623, -0.901, -1]
+```
+
+The row shows what it should: +1 at one wall, −1 at the other (Neumann
+antinodes) with a single sign change at mid-length.

@@ -1,0 +1,83 @@
+/* Minimal by intent (PRD §B8). Legible, not decorated. */
+
+:root {
+  --fg: #1a1a1a;
+  --muted: #666;
+  --line: #ccc;
+  --accent: #24506b;
+  --warn: #8a4b08;
+  --error-bg: #fdeaea;
+  --error-fg: #8a1f1f;
+  --axial: #e8f0f7;
+  --overlap: #fdf3d8;
+}
+
+body {
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--fg);
+  max-width: 60rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+
+h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.1rem; margin-top: 2rem; border-bottom: 1px solid var(--line); padding-bottom: 0.25rem; }
+
+.lede { color: var(--muted); max-width: 46rem; }
+.hint, .note { color: var(--muted); font-size: 0.9em; max-width: 46rem; }
+.muted { color: var(--muted); font-weight: normal; }
+
+.row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 0.5rem 0; }
+label { display: inline-flex; align-items: center; gap: 0.4rem; }
+input[type="number"] { width: 6rem; }
+
+table { border-collapse: collapse; width: 100%; margin: 0.5rem 0; }
+th, td { text-align: right; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+thead th { font-weight: 600; border-bottom: 2px solid var(--line); }
+tbody tr.axial { background: var(--axial); }
+tbody tr.overlap { background: var(--overlap); }
+tbody tr.selected { outline: 2px solid var(--accent); }
+#modes tbody tr { cursor: pointer; }
+
+.scroll { max-height: 22rem; overflow-y: auto; border: 1px solid var(--line); }
+
+button {
+  font: inherit;
+  padding: 0.4rem 1rem;
+  cursor: pointer;
+}
+
+#status { margin-left: 0.75rem; color: var(--muted); }
+
+.error {
+  background: var(--error-bg);
+  color: var(--error-fg);
+  border: 1px solid var(--error-fg);
+  padding: 0.75rem;
+  margin: 1rem 0;
+  white-space: pre-wrap;
+}
+
+.summary { font-weight: 600; }
+
+canvas {
+  border: 1px solid var(--line);
+  image-rendering: pixelated;
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+}
+
+.legend { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85em; color: var(--muted); }
+.legend .bar {
+  display: inline-block;
+  width: 10rem; height: 0.75rem;
+  /* Diverging blue-white-red: zero is the neutral midpoint, so a node reads as
+     "nothing here" rather than as one end of a ramp. */
+  background: linear-gradient(to right, #2166ac, #f7f7f7, #b2182b);
+  border: 1px solid var(--line);
+}
+
+.note:empty { display: none; }
+.note { color: var(--warn); }
