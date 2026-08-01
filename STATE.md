@@ -12,7 +12,7 @@ is not `DONE`.
 | B1 | Geometry and material catalog | DONE | b9811d5 | goldens PASS (max dev 0.008%); ADR 0008 aperture kind |
 | B2 | Statistical core (Sabine + Eyring) | DONE | 080b993 | untreated goldens PASS; optimal golden FAIL by design — see ADR 0010 |
 | B3 | Multi-scenario comparator | DONE | a6d8b45 | monotonic ordering PASS; rows equal standalone stats.Compute |
-| B4 | Modal core | TODO | — | critical |
+| B4 | Modal core | DONE | 42a3861 | all goldens PASS incl. Y/Z overlap gate; ADR 0011 Bolt envelope |
 | B5 | Modal pressure field | TODO | — | |
 | B6 | Validation worker (Python) | TODO | — | deferrable |
 | B7 | HTTP API | TODO | — | |

@@ -2,6 +2,7 @@ package golden
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -41,7 +42,7 @@ func (r *Report) Num(batch, name string, want, got float64, tol Tolerance, unit 
 		Expected:  withUnit(want, unit),
 		Obtained:  withUnit(got, unit),
 		Tolerance: tol.String(),
-		Deviation: fmt.Sprintf("%+.3f%%", DeviationPct(want, got)),
+		Deviation: formatDeviation(want, got),
 		Pass:      tol.Holds(want, got),
 	})
 }
@@ -174,6 +175,16 @@ func (r *Report) Markdown() string {
 	}
 
 	return b.String()
+}
+
+// formatDeviation renders the relative deviation, or the absolute difference
+// when the expectation is zero and a percentage would be infinite.
+func formatDeviation(want, got float64) string {
+	d := DeviationPct(want, got)
+	if math.IsInf(d, 0) || math.IsNaN(d) {
+		return fmt.Sprintf("%+.3g abs", got-want)
+	}
+	return fmt.Sprintf("%+.3f%%", d)
 }
 
 func withUnit(v float64, unit string) string {

@@ -180,3 +180,37 @@ Golden checks (B4), all PASS:
 | Schroeder at RT_mid 2.78 | 722 Hz | 722.490 Hz |
 
 Every mode frequency is within 0.001 Hz of the +/-0.1 Hz golden.
+
+---
+
+## B5 — modal pressure field
+
+### RED
+
+```
+$ go test ./internal/modal/
+internal/modal/field_test.go:13:36: undefined: modal.FieldRequest
+internal/modal/field_test.go:13:56: undefined: modal.Field
+internal/modal/field_test.go:15:18: undefined: modal.PressureField
+internal/modal/field_test.go:50:71: undefined: modal.Plane
+FAIL	github.com/mburdman/acustics/internal/modal [build failed]
+```
+
+### GREEN
+
+```
+$ go test ./internal/modal/
+ok  	github.com/mburdman/acustics/internal/modal	0.731s
+```
+
+Golden checks (B5), all PASS:
+
+| check | expected | obtained |
+|---|---|---|
+| nodes along x, mode (1,0,0) | exactly 1 | 1 |
+| node position | x = Lx/2 = 1.5 m | 1.547 m (within one grid step) |
+| mode (1,0,0) constant in y | yes | yes |
+| wall amplitude \|p\| (Neumann antinode) | 1 | 1 |
+| mode (0,0,1) at z=0 | uniform 1 | uniform 1 |
+| mode (0,0,1) at z=Lz/2 | ~0 | 6.12e-17, flagged onNodalPlane |
+| mode (0,0,1) at z=Lz/3 | exactly 0.5 | 0.5 (no rescaling) |

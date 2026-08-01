@@ -193,5 +193,82 @@ func checkB4(r *golden.Report) {
 	r.Bool("B4", "Bonello check rejects the reference room's modal distribution",
 		false, a.Proportion.BonelloOK)
 }
-func checkB5(r *golden.Report) {}
+
+// checkB5 — PRD B5: the standing-wave pressure field.
+func checkB5(r *golden.Report) {
+	room := reference.Room()
+
+	// (1,0,0): exactly one node at x = Lx/2, constant in y.
+	axial, err := modal.PressureField(room, modal.FieldRequest{
+		NX: 1, PlaneZM: modal.Plane(0), GridW: 65, GridH: 33,
+	})
+	if err != nil {
+		r.Bool("B5", "axial (1,0,0) field computes", true, false)
+		return
+	}
+
+	nodes, crossingX := countSignChanges(axial.Values[0], room.Lx, axial.GridW)
+	r.Int("B5", "Nodes along x for mode (1,0,0)", 1, nodes)
+	r.NumNote("B5", "Node position for mode (1,0,0)", room.Lx/2, crossingX,
+		golden.Abs(room.Lx/float64(axial.GridW-1)), "m",
+		"tolerance is one grid step: the sign change is located between samples")
+
+	constantInY := true
+	for yi := 1; yi < axial.GridH; yi++ {
+		for xi := 0; xi < axial.GridW; xi++ {
+			if math.Abs(axial.Values[yi][xi]-axial.Values[0][xi]) > 1e-12 {
+				constantInY = false
+			}
+		}
+	}
+	r.Bool("B5", "Mode (1,0,0) is constant in y", true, constantInY)
+
+	// Rigid walls are pressure antinodes (Neumann), which is why the field uses
+	// cos and not sin. |p| = 1 at the corners of the z=0 cut.
+	r.NumNote("B5", "Wall pressure amplitude for mode (1,0,0)", 1.0,
+		math.Abs(axial.Values[0][0]), golden.Abs(1e-12), "",
+		"rigid walls are antinodes, not nodes — the signature of the Neumann condition")
+
+	// (0,0,1): uniform maximum at z = 0, vanishing at z = Lz/2.
+	atFloor, err1 := modal.PressureField(room, modal.FieldRequest{NZ: 1, PlaneZM: modal.Plane(0)})
+	atMid, err2 := modal.PressureField(room, modal.FieldRequest{NZ: 1})
+	if err1 != nil || err2 != nil {
+		r.Bool("B5", "axial (0,0,1) fields compute", true, false)
+		return
+	}
+
+	uniform := math.Abs(atFloor.MinValue-1) < 1e-12 && math.Abs(atFloor.MaxValue-1) < 1e-12
+	r.Bool("B5", "Mode (0,0,1) is a uniform maximum at z = 0", true, uniform)
+	r.NumNote("B5", "Mode (0,0,1) amplitude at z = Lz/2", 0.0,
+		math.Max(math.Abs(atMid.MinValue), math.Abs(atMid.MaxValue)), golden.Abs(1e-12), "",
+		"the default cut plane is a node of this mode — correct, and flagged as onNodalPlane")
+	r.Bool("B5", "Nodal plane is flagged rather than rescaled away", true, atMid.OnNodalPlane)
+
+	// The field must not be per-field normalised: at z = Lz/3 the z factor is
+	// cos(pi/3) = 0.5 exactly.
+	third, err := modal.PressureField(room, modal.FieldRequest{
+		NZ: 1, PlaneZM: modal.Plane(room.Lz / 3), GridW: 8, GridH: 8,
+	})
+	if err == nil {
+		r.NumNote("B5", "Mode (0,0,1) amplitude at z = Lz/3", 0.5, third.MaxValue,
+			golden.Abs(1e-12), "",
+			"exactly cos(π/3); any per-field rescaling would report 1.0 (ADR 0012)")
+	}
+}
+
+// countSignChanges returns how many times a row crosses zero, and where the
+// last crossing lies.
+func countSignChanges(row []float64, extent float64, gridW int) (int, float64) {
+	changes := 0
+	var at float64
+	for i := 1; i < len(row); i++ {
+		prev, cur := row[i-1], row[i]
+		crossed := cur == 0 || (prev != 0 && (prev > 0) != (cur > 0))
+		if crossed {
+			changes++
+			at = float64(i) * extent / float64(gridW-1)
+		}
+	}
+	return changes, at
+}
 func checkB7(r *golden.Report) {}
