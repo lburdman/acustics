@@ -67,6 +67,8 @@ Eyring  2.47   3.09   2.51   2.78   3.06   2.30     2.784 s
 | `internal/engine` | `CalcEngine` seam ([ADR 0005](docs/adr/0005-calcengine-seam.md)) |
 | `internal/api` | HTTP handlers and DTOs |
 | `internal/golden` | tolerance harness, fixture loader, report renderer |
+| `internal/oracle` | client for the external Python validation worker |
+| `internal/reference` | the PRD §8 room and its treatment scenarios |
 | `testdata/golden` | golden fixtures (JSON) |
 | `py-worker` | optional Python validation worker + its JSON contract |
 | `web` | minimal frontend |
@@ -88,11 +90,19 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; later numbers were added as the decisions were made, not
-   reconstructed afterwards.
+   first line of code; 0007–0012 were added as the decisions were made, not
+   reconstructed afterwards. If you read only one, read
+   [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
+   two answers to every question here.
 
-`VALIDATION_REPORT.md` is generated, not written. It is the one-glance answer to
-"is this still correct", with obtained versus expected for every golden check.
+[`VALIDATION_REPORT.md`](VALIDATION_REPORT.md) is generated, not written. It is
+the one-glance answer to "is this still correct", with obtained versus expected
+for every golden check the PRD names.
+
+**Current state: 73 gating checks, 72 passing, 1 failing.** The failure is a
+defect in the PRD's expected value for one scenario, not in the code — the
+arithmetic is in [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md) and the
+tolerance was not widened to hide it.
 
 ## Scope
 
@@ -114,9 +124,48 @@ folded into the surface α values.
 Strict TDD throughout: every unit with logic was written test-first, and the
 RED evidence is kept in [`docs/TDD_EVIDENCE.md`](docs/TDD_EVIDENCE.md).
 
-The golden checks carry hard numbers and fixed tolerances. A failing golden is
-reported as a failure — see `VALIDATION_REPORT.md` — and is never resolved by
-widening its tolerance or deleting the test.
+Two commands answer two different questions, and the difference matters:
+
+- **`make test`** — *did anything regress?* Unit and golden tests over the
+  physics. Green.
+- **`make validate`** — *does the implementation match every number the PRD
+  states?* Regenerates `VALIDATION_REPORT.md` with obtained versus expected.
+  Currently reports one failure, on purpose.
+
+Coverage, `make cover`:
+
+| package | | package | |
+|---|---|---|---|
+| `internal/octave` | 96.6% | `internal/material` | 82.1% |
+| `internal/modal` | 93.1% | `internal/stats` | 81.1% |
+| `cmd/acli` | 88.7% | `internal/golden` | 80.6% |
+| `internal/oracle` | 84.3% | `internal/engine` | 80.4% |
+| `internal/api` | 82.8% | `internal/geom` | 78.1% |
+
+A failing golden is reported as a failure and never resolved by widening its
+tolerance or deleting the test. Where the PRD and the arithmetic disagree, both
+are recorded and an ADR explains which one is wrong.
+
+The material catalog is pinned at `v1`
+([ADR 0004](docs/adr/0004-octave-band-vector-and-pinned-catalog.md)) because
+every RT60 golden is the arithmetic consequence of its α values. Changing one
+means minting `v2` and recomputing the affected goldens deliberately.
+
+### The external oracle
+
+`py-worker/` holds an independent Python implementation used to cross-check
+**modal frequencies only** — the one quantity where a 1:1 comparison against an
+outside tool is meaningful. Reverberation time is deliberately *not*
+cross-compared: `pyroomacoustics` derives it from a simulated impulse response
+and Sabine/Eyring from a diffuse-field assumption, so a tolerance across that gap
+would measure nothing ([ADR 0006](docs/adr/0006-validation-strategy.md)).
+
+```sh
+make py-test   # the worker's own suite (needs python3 + numpy)
+```
+
+`py-worker/CONTRACT.md` specifies the whole wire format, so a worker can be
+built against it in any language.
 
 ## License
 
