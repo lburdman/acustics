@@ -2,10 +2,16 @@
 
 ## Status
 
-Accepted (B2). **Open defect in the PRD**, not in the code. Figures updated by
+Accepted (B2). **Resolved** — the defect was in the PRD, not in the code, and
+§B2's expected value has been corrected to `RT_mid≈0.448 s` with the ±8%
+tolerance unchanged. See *Resolution* below. Figures updated by
 [0015](0015-sabine-constant-at-full-precision.md), which adopted Sabine's
-constant at full precision; the conclusion is unchanged and the miss is now
+constant at full precision; the conclusion was unchanged and the miss was
 slightly larger.
+
+The *Context*, *Decision* and *Consequences* sections below are kept verbatim as
+the historical record of the deviation and the evidence for correcting the
+document; they describe the state of the world before the resolution.
 
 ## Context
 
@@ -84,3 +90,52 @@ the PRD states" and says no, loudly, with the arithmetic.
   the treatment description is self-consistent and matches §B3), or increase the
   specified panel area to 5.20 m². Either way, update this ADR, the fixture
   `testdata/golden/rt60_optimal.json`, and the deviation assertion together.
+  *(Done — the first option was taken; see* Resolution *below.)*
+
+## Resolution
+
+**Option taken: correct §B2's expected value to `RT_mid≈0.448 s`.** The ±8%
+tolerance is unchanged, no check was deleted, and the treatment description
+(thin carpet on the floor, a medium curtain over the window, 1.83 m² of 50 mm
+mineral wool on a wall plus 2.5 m² on the ceiling = 4.33 m²) survives verbatim.
+
+**Why this option rather than raising the panel area to 5.20 m².** The treatment
+description is self-consistent: 4.33 m² is exactly six 0.72 m² panels, which is
+what §B3's "carpet + 6 panels" scenario is built from. Raising the specified
+area would not be a local edit to one expected value — it would change the B3
+scenario chain, the comparator's golden table, the monotonic-ordering check, and
+every downstream fixture that carries the optimal scenario. The expected value
+was an optimistic estimate, not a derivation; the geometry of the treatment was
+never in doubt. Correcting the estimate is the minimal, truthful change.
+
+**Why the spec says `0.448` and not `0.448027`.** Three decimals make the
+corrected value robust under either reading of §B2's formula line. With Sabine's
+constant as the PRD writes it, rounded to `0.161`, the answer is **0.447710 s**;
+with the constant at full precision, `k = 24·ln(10)/c = 0.161114` as adopted in
+[ADR 0015](0015-sabine-constant-at-full-precision.md), it is **0.448027 s**.
+Both round to **0.448**, so the spec value does not silently depend on which
+constant a reader assumes. The full-precision figure 0.448027 s remains the
+implementation's physical answer and is locked at ±0.1% as a regression guard.
+
+**Files changed by this resolution:**
+
+- `PRD.md` §B2 — expected value `0.40` → `0.448`, tolerance untouched, with an
+  inline note recording the correction and pointing here.
+- `docs/adr/0010-b2-optimal-golden-deviation.md` — this section, and the status.
+- `docs/adr/0015-sabine-constant-at-full-precision.md` — a pointer noting that
+  the FAIL its impact table records was subsequently resolved this way.
+- `internal/stats/stats_test.go` — `TestGoldenB2OptimalConfiguration`: the
+  deviation lock and the inverted "still fails the PRD" assertion are replaced by
+  a positive assertion that RT_mid satisfies the corrected `0.448 s ±8%`. The
+  ±0.1% physics guard and the spectrum check are unchanged.
+- `internal/validation/checks.go` — the B2 optimal check now reports against
+  0.448 s ±8%.
+- `internal/validation/validation.go` — the report preamble no longer narrates a
+  failing check.
+- `internal/reference/scenarios.go` — `Optimal()`'s doc comment.
+- `testdata/golden/rt60_optimal.json` — the `note` field only; every numeric
+  field is byte-identical.
+- `STATE.md`, `README.md`, `VALIDATION_REPORT.md` (generated) — resolved state
+  and refreshed check counts.
+- `docs/TDD_EVIDENCE.md` — a dated pointer only; the historical transcript is
+  left exactly as it was recorded.

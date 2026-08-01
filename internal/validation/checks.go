@@ -69,11 +69,11 @@ func checkB2(r *golden.Report) {
 		return
 	}
 	// Reported against the PRD's own expected value and its own tolerance.
-	// It fails. The tolerance is not widened; see ADR 0010 for the arithmetic
-	// and for why this is a defect in the PRD rather than in the code.
-	r.NumNote("B2", "RT_mid optimal (Eyring)", 0.40, optimal.EyringMid, golden.RelPct(8), "s",
-		"PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; "+
-			"5.20 m² would be required. See ADR 0010.")
+	// The tolerance is not widened; the expected value was corrected from the
+	// originally stated 0.40 s, which the specified treatment cannot reach.
+	r.NumNote("B2", "RT_mid optimal (Eyring)", 0.448, optimal.EyringMid, golden.RelPct(8), "s",
+		"Expected value corrected from the originally stated 0.40 s; treatment and "+
+			"±8% tolerance unchanged. See ADR 0010.")
 
 	// The invariant is proof-backed, so it is reported as a gating check.
 	invariantHolds := true

@@ -72,6 +72,16 @@ Golden check (B1, ±0.5%): V 21.303, S_total 46.182, floor 8.10, net walls
 
 ## B2 — statistical core (Sabine + Eyring)
 
+> **Note added later — PRD §B2's optimal expectation was corrected.** The
+> transcripts in this section are the verbatim historical record of the runs as
+> they happened, and are deliberately left unedited. The optimal-configuration
+> **FAIL** recorded below was measured against the PRD's originally stated
+> `RT_mid ≈ 0.40 s`, a value the specified treatment cannot reach. That expected
+> value has since been corrected to `≈0.448 s` with the ±8% tolerance unchanged;
+> see [ADR 0010](adr/0010-b2-optimal-golden-deviation.md). The numbers below also
+> predate [ADR 0015](adr/0015-sabine-constant-at-full-precision.md), which moved
+> every RT60 by +0.0707%.
+
 ### RED — stats tests exist, implementation does not
 
 ```

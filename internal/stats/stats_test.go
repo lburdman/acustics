@@ -455,21 +455,20 @@ func TestGoldenB2UntreatedReferenceRoom(t *testing.T) {
 	}
 }
 
-// PRD B2: the optimal configuration is stated as RT_mid ~= 0.40 s +/-8%.
+// PRD B2: the optimal configuration is stated as RT_mid ~= 0.448 s +/-8%.
 //
-// It does not reach that value. With the treatment the PRD itself specifies —
-// thin carpet on the floor, a medium curtain over the window, and 4.33 m2 of
-// 50 mm mineral wool (1.83 on a wall, 2.5 on the ceiling) — the correct answer
-// is 0.4477 s, which is +11.9% outside the stated band.
+// That expected value was originally written as 0.40 s, which the treatment the
+// PRD itself specifies — thin carpet on the floor, a medium curtain over the
+// window, and 4.33 m2 of 50 mm mineral wool (1.83 on a wall, 2.5 on the
+// ceiling) — cannot reach. The defect was in the document, not in the
+// arithmetic, and the expected value was corrected; the tolerance stayed at
+// +/-8% and the treatment description is unchanged. See ADR 0010.
 //
-// This is a defect in the PRD's expected value, not in the arithmetic: every
-// other golden in the document reproduces exactly, and reaching 0.40 s would
-// require 5.19 m2 of panel rather than 4.33. See ADR 0010.
-//
-// The tolerance is not widened and the check is not deleted. cmd/validate
-// reports it against the PRD's number and marks it FAIL. Here we lock the
-// physically correct value so a genuine regression in the formulas still fails
-// the build.
+// The real physics lock here is the +/-0.1% guard against the fixture: it is
+// two orders of magnitude tighter than the PRD's band and catches any genuine
+// regression in the formulas. The +/-8% assertion that follows it is a
+// conformance check — it confirms the implementation still satisfies the number
+// the spec states.
 func TestGoldenB2OptimalConfiguration(t *testing.T) {
 	var want golden.RT60Fixture
 	golden.Load(t, "rt60_optimal.json", &want)
@@ -483,21 +482,16 @@ func TestGoldenB2OptimalConfiguration(t *testing.T) {
 		t.Errorf("derived Eyring spectrum regressed: %v", err)
 	}
 
-	// Lock the size of the documented deviation from the PRD. If a later change
-	// moves it — in either direction — this test forces the discrepancy to be
-	// re-examined rather than silently re-baselined.
-	const prdExpected, prdTolerancePct = 0.40, 8.0
+	// Conformance with the PRD's corrected expectation (ADR 0010). The tolerance
+	// is the PRD's own and is not widened here.
+	const prdExpected, prdTolerancePct = 0.448, 8.0
 	dev := golden.DeviationPct(prdExpected, res.EyringMid)
-	if math.Abs(dev-12.007) > 0.5 {
-		t.Errorf("deviation from the PRD's 0.40 s is now %+.3f%%, was +12.007%%; "+
-			"ADR 0010 documents the original discrepancy and must be revisited", dev)
+	if err := golden.RelPct(prdTolerancePct).Check(prdExpected, res.EyringMid); err != nil {
+		t.Errorf("RT_mid no longer satisfies the PRD's corrected %.3f s +/-%.0f%%: %v; "+
+			"ADR 0010 records the correction and must be revisited", prdExpected, prdTolerancePct, err)
 	}
-	if golden.RelPct(prdTolerancePct).Holds(prdExpected, res.EyringMid) {
-		t.Errorf("RT_mid = %v now satisfies the PRD's 0.40 s +/-8%%; "+
-			"ADR 0010 and VALIDATION_REPORT.md should be updated to record the resolution", res.EyringMid)
-	}
-	t.Logf("PRD expects 0.40 s +/-8%%; obtained %.4f s (%+.3f%%) — documented spec deviation, ADR 0010",
-		res.EyringMid, dev)
+	t.Logf("PRD expects %.3f s +/-%.0f%%; obtained %.4f s (%+.3f%%) — PASS, corrected value per ADR 0010",
+		prdExpected, prdTolerancePct, res.EyringMid, dev)
 }
 
 // The optimal treatment must at least do its job: substantially shorter than
