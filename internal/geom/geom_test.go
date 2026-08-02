@@ -244,6 +244,273 @@ func TestTheReferenceRoomsAperturesStillFit(t *testing.T) {
 	}
 }
 
+// --- Aperture position -----------------------------------------------------
+
+// The default placement rule, asserted on the PRD reference room so the numbers
+// are checkable by hand: the door is centred on wall A's 3.0 m and rests on the
+// floor, the window is centred on wall B's 2.7 m and centred in the 2.63 m
+// height.
+func TestOmittedPositionsTakeTheDocumentedDefaults(t *testing.T) {
+	g := referenceGeometry(t)
+	got := g.Placements()
+	if len(got) != 2 {
+		t.Fatalf("got %d placements, want 2", len(got))
+	}
+
+	want := []geom.Placement{
+		{
+			Kind: geom.DoorKind, OnWall: geom.WallA, WidthM: 0.62, HeightM: 2.0,
+			OffsetM: (3.0 - 0.62) / 2, // centred
+			SillM:   0,                // a door rests on the floor
+		},
+		{
+			Kind: geom.WindowKind, OnWall: geom.WallB, WidthM: 1.82, HeightM: 1.2,
+			OffsetM: (2.7 - 1.82) / 2, // centred
+			SillM:   (2.63 - 1.2) / 2, // a window is centred in the height
+		},
+	}
+	for i := range want {
+		// The defaults are a subtraction, so the last ulp of the centred offset
+		// depends on how the expectation above was written. A nanometre of slack
+		// keeps this a test of the rule rather than of float64.
+		if got[i].Kind != want[i].Kind || got[i].OnWall != want[i].OnWall ||
+			got[i].WidthM != want[i].WidthM || got[i].HeightM != want[i].HeightM ||
+			math.Abs(got[i].OffsetM-want[i].OffsetM) > 1e-9 ||
+			math.Abs(got[i].SillM-want[i].SillM) > 1e-9 {
+			t.Errorf("placement %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestExplicitPositionsAreKeptVerbatim(t *testing.T) {
+	g, err := geom.New(referenceRoom(), []geom.Aperture{{
+		Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2.0, OnWall: geom.WallA,
+		OffsetM: geom.Offset(0.1), SillM: geom.Offset(0.25),
+	}})
+	if err != nil {
+		t.Fatalf("a positioned door inside its wall: %v", err)
+	}
+	want := geom.Placement{
+		Kind: geom.DoorKind, OnWall: geom.WallA, WidthM: 0.62, HeightM: 2.0,
+		OffsetM: 0.1, SillM: 0.25,
+	}
+	if got := g.Placements()[0]; got != want {
+		t.Fatalf("placement = %+v, want %+v", got, want)
+	}
+}
+
+// Zero is a position, not an absence: a door flush with the wall's origin edge
+// and on the floor must survive as 0 rather than be re-centred by the default.
+func TestAZeroPositionIsNotTreatedAsUnset(t *testing.T) {
+	g, err := geom.New(referenceRoom(), []geom.Aperture{{
+		Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB,
+		OffsetM: geom.Offset(0), SillM: geom.Offset(0),
+	}})
+	if err != nil {
+		t.Fatalf("a window in the corner: %v", err)
+	}
+	p := g.Placements()[0]
+	if p.OffsetM != 0 || p.SillM != 0 {
+		t.Fatalf("placement = %+v, want offsetM and sillM both exactly 0", p)
+	}
+}
+
+// Width and height alone decide whether an aperture fits; position decides
+// whether it fits *where it was put*. An opening that clears every size check
+// can still hang off an edge.
+func TestAperturePositionedOffItsWallIsRejected(t *testing.T) {
+	cases := []struct {
+		name      string
+		aperture  geom.Aperture
+		dimension string // "" means the aperture is expected to be accepted
+		limit     float64
+	}{
+		{
+			name: "pushed past wall B's far edge",
+			aperture: geom.Aperture{
+				Kind: geom.WindowKind, WidthM: 1.82, HeightM: 1.2, OnWall: geom.WallB,
+				OffsetM: geom.Offset(1.5),
+			},
+			dimension: "offsetM",
+			limit:     2.7 - 1.82,
+		},
+		{
+			name: "flush with wall B's far edge, which is not past it",
+			aperture: geom.Aperture{
+				Kind: geom.WindowKind, WidthM: 1.82, HeightM: 1.2, OnWall: geom.WallB,
+				OffsetM: geom.Offset(2.7 - 1.82),
+			},
+		},
+		{
+			name: "a door raised until its head is through the ceiling",
+			aperture: geom.Aperture{
+				Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2.0, OnWall: geom.WallA,
+				SillM: geom.Offset(0.8),
+			},
+			dimension: "sillM",
+			limit:     2.63 - 2.0,
+		},
+		{
+			name: "a door raised exactly to the ceiling",
+			aperture: geom.Aperture{
+				Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2.0, OnWall: geom.WallA,
+				SillM: geom.Offset(2.63 - 2.0),
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := geom.New(referenceRoom(), []geom.Aperture{c.aperture})
+			if c.dimension == "" {
+				if err != nil {
+					t.Fatalf("aperture %+v must be accepted, got %v", c.aperture, err)
+				}
+				return
+			}
+			var fe *geom.ApertureFitError
+			if !errors.As(err, &fe) {
+				t.Fatalf("got %T (%v), want *geom.ApertureFitError", err, err)
+			}
+			if fe.Dimension != c.dimension {
+				t.Errorf("error names dimension %q, want %q", fe.Dimension, c.dimension)
+			}
+			// The limit reported is the largest position that still fits, not the
+			// wall's own extent: that is the number the caller has to come under.
+			if math.Abs(fe.LimitM-c.limit) > 1e-9 {
+				t.Errorf("error reports a limit of %v m, want %v m", fe.LimitM, c.limit)
+			}
+		})
+	}
+}
+
+func TestApertureRejectsNegativeOrNonFinitePosition(t *testing.T) {
+	for _, bad := range []geom.Aperture{
+		{Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2, OnWall: geom.WallA, OffsetM: geom.Offset(-0.1)},
+		{Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2, OnWall: geom.WallA, SillM: geom.Offset(-0.1)},
+		{Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2, OnWall: geom.WallA, OffsetM: geom.Offset(math.NaN())},
+		{Kind: geom.DoorKind, WidthM: 0.62, HeightM: 2, OnWall: geom.WallA, SillM: geom.Offset(math.Inf(1))},
+	} {
+		_, err := geom.New(referenceRoom(), []geom.Aperture{bad})
+		if err == nil {
+			t.Errorf("aperture %+v must be rejected", bad)
+			continue
+		}
+		var ae *geom.ApertureError
+		if !errors.As(err, &ae) {
+			t.Errorf("got %T (%v), want *geom.ApertureError", err, err)
+		}
+	}
+}
+
+// Overlapping openings would subtract their shared region from the wall twice
+// and add it to the opening surface twice, so the wall/opening split — and
+// therefore RT60 — comes out wrong while the total area still balances.
+func TestOverlappingAperturesOnOneWallAreRejected(t *testing.T) {
+	cases := []struct {
+		name     string
+		a, b     geom.Aperture
+		overlaps bool
+	}{
+		{
+			name:     "two windows sharing the middle of wall B",
+			a:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB, OffsetM: geom.Offset(0.5), SillM: geom.Offset(0.5)},
+			b:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB, OffsetM: geom.Offset(1.0), SillM: geom.Offset(0.9)},
+			overlaps: true,
+		},
+		{
+			name:     "side by side, touching along one jamb",
+			a:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB, OffsetM: geom.Offset(0.2), SillM: geom.Offset(0.5)},
+			b:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB, OffsetM: geom.Offset(1.2), SillM: geom.Offset(0.5)},
+			overlaps: false,
+		},
+		{
+			name:     "stacked, one directly above the other",
+			a:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 0.8, OnWall: geom.WallB, OffsetM: geom.Offset(0.2), SillM: geom.Offset(0.2)},
+			b:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 0.8, OnWall: geom.WallB, OffsetM: geom.Offset(0.2), SillM: geom.Offset(1.0)},
+			overlaps: false,
+		},
+		{
+			name:     "the same rectangle on two different walls",
+			a:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB, OffsetM: geom.Offset(0.5), SillM: geom.Offset(0.5)},
+			b:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallD, OffsetM: geom.Offset(0.5), SillM: geom.Offset(0.5)},
+			overlaps: false,
+		},
+		{
+			// Both default to centred, so they land on top of each other. The
+			// defaults are a placement rule, not a licence to double-count.
+			name:     "two default-placed windows on one wall",
+			a:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB},
+			b:        geom.Aperture{Kind: geom.WindowKind, WidthM: 1.0, HeightM: 1.0, OnWall: geom.WallB},
+			overlaps: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := geom.New(referenceRoom(), []geom.Aperture{c.a, c.b})
+			if !c.overlaps {
+				if err != nil {
+					t.Fatalf("these apertures do not intersect and must be accepted, got %v", err)
+				}
+				return
+			}
+			var oe *geom.ApertureOverlapError
+			if !errors.As(err, &oe) {
+				t.Fatalf("got %T (%v), want *geom.ApertureOverlapError", err, err)
+			}
+			if oe.IndexA != 0 || oe.IndexB != 1 {
+				t.Errorf("error names apertures %d and %d, want 0 and 1", oe.IndexA, oe.IndexB)
+			}
+			if oe.Wall != c.a.OnWall {
+				t.Errorf("error names wall %s, want %s", oe.Wall, c.a.OnWall)
+			}
+		})
+	}
+}
+
+// Position is presentation geometry. Everything the acoustic core reads off an
+// aperture has to be blind to it.
+func TestPositionChangesNoArea(t *testing.T) {
+	bare := referenceApertures()
+	positioned := referenceApertures()
+	positioned[0].OffsetM = geom.Offset(0)
+	positioned[0].SillM = geom.Offset(0.6)
+	positioned[1].OffsetM = geom.Offset(0.85)
+	positioned[1].SillM = geom.Offset(1.4)
+
+	for i := range bare {
+		if bare[i].Area() != positioned[i].Area() {
+			t.Fatalf("aperture %d: Area() moved from %v to %v when it was positioned",
+				i, bare[i].Area(), positioned[i].Area())
+		}
+	}
+
+	before, err := geom.New(referenceRoom(), bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := geom.New(referenceRoom(), positioned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.TotalArea() != after.TotalArea() {
+		t.Errorf("TotalArea() moved from %v to %v", before.TotalArea(), after.TotalArea())
+	}
+	for i, s := range before.Surfaces() {
+		if got := after.Surfaces()[i]; got != s {
+			t.Errorf("surface %s moved from %+v to %+v", s.ID, s, got)
+		}
+	}
+}
+
+func TestPlacementsSliceIsNotAliasedToInternalState(t *testing.T) {
+	g := referenceGeometry(t)
+	p := g.Placements()
+	p[0].OffsetM = -999
+	if again := g.Placements(); again[0].OffsetM == -999 {
+		t.Fatal("Placements() hands out the internal slice; a caller can corrupt the geometry")
+	}
+}
+
 func TestApertureRejectsNonPositiveSize(t *testing.T) {
 	for _, bad := range []geom.Aperture{
 		{Kind: geom.DoorKind, WidthM: 0, HeightM: 2, OnWall: geom.WallA},

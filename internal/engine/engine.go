@@ -24,6 +24,7 @@ import (
 	"context"
 
 	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/damping"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/modal"
 	"github.com/mburdman/acustics/internal/octave"
@@ -82,8 +83,20 @@ type AnalysisResponse struct {
 	Overlaps   []modal.Overlap  `json:"overlaps"`
 	Proportion modal.Proportion `json:"proportion"`
 
+	// ModeDamping is parallel to Modes: entry i describes mode i. It is the one
+	// quantity that depends on both regimes, and it is the only thing in this
+	// response that treating the room changes about a mode — the frequencies and
+	// the mode shapes above are fixed by the room's dimensions (ADR 0017).
+	ModeDamping []damping.Mode `json:"modeDamping"`
+
 	Surfaces  []geom.Surface          `json:"surfaces"`
 	Breakdown []stats.SurfaceCoverage `json:"breakdown"`
+
+	// Placements resolves each requested aperture to an explicit rectangle on
+	// its wall, so a client can draw the openings without re-deriving the
+	// default placement rule. It is presentation geometry and feeds nothing
+	// above it.
+	Placements []geom.Placement `json:"placements,omitempty"`
 
 	CatalogVersion  string  `json:"catalogVersion"`
 	SpeedOfSoundMps float64 `json:"speedOfSoundMps"`

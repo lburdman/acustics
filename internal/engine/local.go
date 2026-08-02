@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/damping"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/material"
 	"github.com/mburdman/acustics/internal/modal"
@@ -54,6 +55,19 @@ func (Local) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResponse
 		return AnalysisResponse{}, err
 	}
 
+	// The only place the two regimes meet a second time. Eyring is the vector
+	// used, not Sabine, for the same reason the Schröder frequency above uses
+	// the Eyring mid: the two are never blended (ADR 0006), so one has to be
+	// named, and this response already speaks of the boundary in Eyring's terms.
+	modeDamping := make([]damping.Mode, 0, len(md.Modes))
+	for _, m := range md.Modes {
+		d, err := damping.For(m.FreqHz, st.Eyring)
+		if err != nil {
+			return AnalysisResponse{}, err
+		}
+		modeDamping = append(modeDamping, d)
+	}
+
 	return AnalysisResponse{
 		VolumeM3:    st.VolumeM3,
 		TotalAreaM2: st.TotalAreaM2,
@@ -70,8 +84,10 @@ func (Local) Analyze(ctx context.Context, req AnalysisRequest) (AnalysisResponse
 		ModeCounts:      md.Counts,
 		Overlaps:        md.Overlaps,
 		Proportion:      md.Proportion,
+		ModeDamping:     modeDamping,
 		Surfaces:        g.Surfaces(),
 		Breakdown:       st.Breakdown,
+		Placements:      g.Placements(),
 		CatalogVersion:  st.CatalogVersion,
 		SpeedOfSoundMps: md.SpeedOfSoundMps,
 		FMaxHz:          md.FMaxHz,

@@ -82,15 +82,104 @@ func (k ApertureKind) Surface() (SurfaceID, bool) {
 }
 
 // Aperture is an opening cut out of one wall.
+//
+// Position is optional and presentational only. It says where on the wall the
+// opening sits so a renderer can draw it, and it takes no part in any acoustic
+// result: absorption enters through [Aperture.Area], which is width times
+// height and nothing else. Two rooms differing only in where their doors are
+// have the same RT60 and the same modes (ADR 0017).
 type Aperture struct {
 	Kind    ApertureKind `json:"kind"`
 	WidthM  float64      `json:"widthM"`
 	HeightM float64      `json:"heightM"`
 	OnWall  SurfaceID    `json:"onWall"`
+
+	// OffsetM is the distance in metres from the wall's origin edge to the
+	// aperture's near edge, measured along the wall. The origin edge is the one
+	// at the low end of the axis the wall spans — x = 0 for walls A and C, y = 0
+	// for walls B and D — so the convention is stated in room coordinates and
+	// needs no notion of which side the viewer is standing on.
+	//
+	// Nil means centred: (wallWidth − WidthM)/2.
+	OffsetM *float64 `json:"offsetM,omitempty"`
+
+	// SillM is the height in metres of the aperture's bottom edge above the
+	// floor. Nil means the kind's default placement — a DOOR rests on the floor
+	// at 0, a WINDOW is centred in the room's height at (Lz − HeightM)/2.
+	//
+	// Both fields are pointers rather than plain floats because 0 is a
+	// meaningful position — a door on the floor, a window flush with the wall's
+	// origin edge — so "unset" and "zero" have to stay distinguishable. Compare
+	// [Room.TemperatureC], which is optional for the same reason.
+	SillM *float64 `json:"sillM,omitempty"`
 }
 
+// Offset is a convenience constructor for the optional aperture position
+// fields, [Aperture.OffsetM] and [Aperture.SillM].
+func Offset(m float64) *float64 { return &m }
+
 // Area returns the aperture's area in m2.
+//
+// Position deliberately does not appear here. This is the only quantity the
+// acoustic core reads off an aperture, so keeping it a function of width and
+// height alone is what makes position provably inert (ADR 0017).
 func (a Aperture) Area() float64 { return a.WidthM * a.HeightM }
+
+// Placement is an aperture resolved to an explicit rectangle on its wall, with
+// every optional position field replaced by the value the defaults chose.
+//
+// It exists so a client can draw the opening without re-deriving the default
+// placement rule, and so that rule stays owned by one package.
+type Placement struct {
+	Kind    ApertureKind `json:"kind"`
+	OnWall  SurfaceID    `json:"onWall"`
+	WidthM  float64      `json:"widthM"`
+	HeightM float64      `json:"heightM"`
+	OffsetM float64      `json:"offsetM"`
+	SillM   float64      `json:"sillM"`
+}
+
+// FarEdgeM returns the along-wall coordinate of the aperture's far edge.
+func (p Placement) FarEdgeM() float64 { return p.OffsetM + p.WidthM }
+
+// TopM returns the height of the aperture's top edge above the floor.
+func (p Placement) TopM() float64 { return p.SillM + p.HeightM }
+
+// Overlaps reports whether p and q occupy intersecting rectangles of the same
+// wall. Two apertures that merely touch along an edge do not overlap: a door
+// and a sidelight sharing a jamb is a real thing to want to draw.
+func (p Placement) Overlaps(q Placement) bool {
+	if p.OnWall != q.OnWall {
+		return false
+	}
+	return p.OffsetM < q.FarEdgeM() && q.OffsetM < p.FarEdgeM() &&
+		p.SillM < q.TopM() && q.SillM < p.TopM()
+}
+
+// place resolves one aperture's optional position on a wall of the given width.
+//
+// It assumes the aperture has already cleared the size checks in [New]: both
+// defaults subtract the aperture's own size from the space available, so an
+// oversized opening would centre at a negative coordinate. Running the size
+// checks first means that case is rejected before it can be silently placed.
+func (r Room) place(a Aperture, wallWidthM float64) Placement {
+	p := Placement{
+		Kind: a.Kind, OnWall: a.OnWall, WidthM: a.WidthM, HeightM: a.HeightM,
+		OffsetM: (wallWidthM - a.WidthM) / 2,
+	}
+	if a.OffsetM != nil {
+		p.OffsetM = *a.OffsetM
+	}
+	switch {
+	case a.SillM != nil:
+		p.SillM = *a.SillM
+	case a.Kind == DoorKind:
+		p.SillM = 0 // a door people walk through starts at the floor
+	default:
+		p.SillM = (r.Lz - a.HeightM) / 2
+	}
+	return p
+}
 
 // Room is the shoebox itself.
 type Room struct {
@@ -144,6 +233,13 @@ func (r Room) wallWidth(id SurfaceID) (float64, error) {
 	}
 	return 0, &SurfaceError{ID: id, Reason: "not a wall"}
 }
+
+// fitEpsilonM is the slack allowed on an aperture's position limits, in metres.
+// A nanometre is below any dimension a room is described in, so it can only
+// ever absorb floating-point noise from a limit the caller derived
+// arithmetically — the same argument internal/stats makes for its own tolerance
+// on assigned areas.
+const fitEpsilonM = 1e-9
 
 // DefaultSpeedOfSound is the PRD's nominal speed of sound in m/s. It is used
 // whenever no temperature is supplied, and the modal goldens are stated at
@@ -199,10 +295,11 @@ type Surface struct {
 // Geometry is a validated room with its apertures resolved into net surface
 // areas. Build it with [New]; the zero value is not meaningful.
 type Geometry struct {
-	room      Room
-	apertures []Aperture
-	surfaces  []Surface
-	byID      map[SurfaceID]float64
+	room       Room
+	apertures  []Aperture
+	placements []Placement
+	surfaces   []Surface
+	byID       map[SurfaceID]float64
 }
 
 // New validates the room and its apertures and resolves the net surfaces.
@@ -212,6 +309,12 @@ type Geometry struct {
 // hold more aperture area than any single wall could, as long as no individual
 // wall is over-subscribed. Each aperture must also fit its wall's width and the
 // room's height; area alone would admit openings no wall could contain.
+//
+// Finally each aperture is resolved to a [Placement] and checked *there*: an
+// opening that fits the wall can still be pushed off its edge by its own
+// offset, and two openings on one wall can be positioned to intersect. The
+// second case is refused for an arithmetic reason, not an aesthetic one — see
+// [ApertureOverlapError].
 func New(room Room, apertures []Aperture) (Geometry, error) {
 	if err := room.Validate(); err != nil {
 		return Geometry{}, err
@@ -241,6 +344,23 @@ func New(room Room, apertures []Aperture) (Geometry, error) {
 				return Geometry{}, &ApertureError{
 					Index:  i,
 					Reason: fmt.Sprintf("%s must be a positive finite number, got %v", d.name, d.v),
+				}
+			}
+		}
+		// Position, unlike size, may legitimately be zero: a door on the floor
+		// sits at sillM = 0. Negative is still outside the wall, and a non-finite
+		// offset would propagate into the placement a client draws from.
+		for _, d := range []struct {
+			name string
+			v    *float64
+		}{{"offsetM", ap.OffsetM}, {"sillM", ap.SillM}} {
+			if d.v == nil {
+				continue
+			}
+			if math.IsNaN(*d.v) || math.IsInf(*d.v, 0) || *d.v < 0 {
+				return Geometry{}, &ApertureError{
+					Index:  i,
+					Reason: fmt.Sprintf("%s must be a non-negative finite number, got %v", d.name, *d.v),
 				}
 			}
 		}
@@ -291,10 +411,54 @@ func New(room Room, apertures []Aperture) (Geometry, error) {
 		}
 	}
 
+	// Position is checked last, once every aperture is known to fit its wall by
+	// size. The limit reported is the largest offset that still fits rather than
+	// the wall's own extent, so the error names the number the caller has to come
+	// under and [ApertureFitError] needs no new shape.
+	//
+	// Unlike the size limits above, these are a subtraction, and a caller who
+	// computes "flush with the far edge" as wallWidth − widthM will land a few
+	// ulps either side of it. [fitEpsilonM] absorbs that; anything larger is a
+	// real overhang.
+	placements := make([]Placement, 0, len(apertures))
+	for i, ap := range apertures {
+		width, err := room.wallWidth(ap.OnWall)
+		if err != nil {
+			return Geometry{}, err
+		}
+		p := room.place(ap, width)
+		for _, d := range []struct {
+			name  string
+			v     float64
+			limit float64
+		}{
+			{"offsetM", p.OffsetM, width - p.WidthM},
+			{"sillM", p.SillM, room.Lz - p.HeightM},
+		} {
+			if d.v > d.limit+fitEpsilonM {
+				return Geometry{}, &ApertureFitError{
+					Index: i, Wall: ap.OnWall, Dimension: d.name, ValueM: d.v, LimitM: d.limit,
+				}
+			}
+		}
+		placements = append(placements, p)
+	}
+
+	for i := range placements {
+		for j := i + 1; j < len(placements); j++ {
+			if placements[i].Overlaps(placements[j]) {
+				return Geometry{}, &ApertureOverlapError{
+					IndexA: i, IndexB: j, Wall: placements[i].OnWall,
+				}
+			}
+		}
+	}
+
 	g := Geometry{
-		room:      room,
-		apertures: append([]Aperture(nil), apertures...),
-		byID:      map[SurfaceID]float64{},
+		room:       room,
+		apertures:  append([]Aperture(nil), apertures...),
+		placements: placements,
+		byID:       map[SurfaceID]float64{},
 	}
 
 	add := func(id SurfaceID, area float64) {
@@ -327,9 +491,17 @@ func (g Geometry) Volume() float64 { return g.room.Volume() }
 // SpeedOfSound returns c in m/s for this room.
 func (g Geometry) SpeedOfSound() float64 { return g.room.SpeedOfSound() }
 
-// Apertures returns a copy of the room's apertures.
+// Apertures returns a copy of the room's apertures, exactly as supplied — an
+// omitted position is still omitted. Use [Geometry.Placements] for the resolved
+// rectangles.
 func (g Geometry) Apertures() []Aperture {
 	return append([]Aperture(nil), g.apertures...)
+}
+
+// Placements returns each aperture resolved to an explicit rectangle on its
+// wall, in the order the apertures were supplied. The slice is a copy.
+func (g Geometry) Placements() []Placement {
+	return append([]Placement(nil), g.placements...)
 }
 
 // Surfaces returns every surface with its net area, in canonical order.

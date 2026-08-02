@@ -264,6 +264,131 @@ func TestAnalyzeRejectsAnApertureWithNoKind(t *testing.T) {
 	}`), http.StatusBadRequest, "INVALID_APERTURE")
 }
 
+// --- Aperture position on the wire -----------------------------------------
+
+// The position fields are optional, so the existing body — which names neither
+// — must still be accepted, and the response must say where the defaults put
+// each opening. Without the echo a client cannot draw the room it just sent.
+func TestAnalyzeResolvesOmittedAperturePositions(t *testing.T) {
+	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", referenceBody))
+	if len(got.Placements) != 2 {
+		t.Fatalf("got %d placements, want 2", len(got.Placements))
+	}
+	door, window := got.Placements[0], got.Placements[1]
+	if door.OnWall != "WALL_A" || door.SillM != 0 || math.Abs(door.OffsetM-1.19) > 1e-9 {
+		t.Errorf("door placement = %+v, want it centred on wall A at sillM 0", door)
+	}
+	if window.OnWall != "WALL_B" ||
+		math.Abs(window.OffsetM-0.44) > 1e-9 || math.Abs(window.SillM-0.715) > 1e-9 {
+		t.Errorf("window placement = %+v, want it centred on wall B in both axes", window)
+	}
+}
+
+// The same request with explicit positions must be accepted verbatim — the
+// unknown-field rejection in decodeBody means a field this layer does not know
+// about is a 400, so this is what proves the DTO carries them.
+func TestAnalyzeAcceptsAndEchoesExplicitAperturePositions(t *testing.T) {
+	body := `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "DOOR",   "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A", "offsetM": 0.2, "sillM": 0.0},
+	    {"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B", "offsetM": 0.1, "sillM": 1.0}
+	  ]
+	}`
+	rec := post(t, "/api/analyze", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+	}
+	got := decode[api.AnalysisResponse](t, rec)
+
+	want := []struct{ offset, sill float64 }{{0.2, 0.0}, {0.1, 1.0}}
+	for i, w := range want {
+		p := got.Placements[i]
+		if math.Abs(p.OffsetM-w.offset) > 1e-9 || math.Abs(p.SillM-w.sill) > 1e-9 {
+			t.Errorf("placement %d = %+v, want offsetM %v and sillM %v", i, p, w.offset, w.sill)
+		}
+	}
+	// And the acoustics are untouched: same B2 golden as the unpositioned body.
+	if math.Abs(got.RTMid.Eyring-2.785486) > 1e-5 {
+		t.Errorf("rtMid.eyring = %v, want the B2 golden's 2.785486", got.RTMid.Eyring)
+	}
+}
+
+// Positions must survive /api/compare too, even though its response is a table
+// of reverberation times with nowhere to echo them.
+func TestCompareAcceptsAperturePositions(t *testing.T) {
+	body := `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "DOOR", "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A", "offsetM": 2.0, "sillM": 0.0}
+	  ],
+	  "scenarios": [{"name": "untreated"}]
+	}`
+	rec := post(t, "/api/compare", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// An aperture whose own offset carries it off the end of its wall.
+func TestAnalyzeRejectsAnAperturePositionedOffItsWall(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"kind": "WINDOW", "widthM": 1.82, "heightM": 1.2, "onWall": "WALL_B", "offsetM": 1.5}]
+	}`), http.StatusBadRequest, "APERTURE_EXCEEDS_WALL")
+}
+
+// Two openings on top of each other get their own code: the fix is to move one,
+// not to shrink either.
+func TestAnalyzeRejectsOverlappingApertures(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "WINDOW", "widthM": 1.0, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 0.5, "sillM": 0.5},
+	    {"kind": "WINDOW", "widthM": 1.0, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 1.0, "sillM": 0.9}
+	  ]
+	}`), http.StatusBadRequest, "APERTURE_OVERLAP")
+}
+
+func TestAnalyzeRejectsANegativeApertureOffset(t *testing.T) {
+	assertError(t, post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [{"kind": "DOOR", "widthM": 0.62, "heightM": 2.0, "onWall": "WALL_A", "offsetM": -0.1}]
+	}`), http.StatusBadRequest, "INVALID_APERTURE")
+}
+
+// --- Modal damping on the wire ----------------------------------------------
+
+// The feature the 3D view responds to. Every field has to survive serialisation
+// or the client is left re-deriving physics it should be handed.
+func TestAnalyzeReportsPerModeDamping(t *testing.T) {
+	got := decode[api.AnalysisResponse](t, post(t, "/api/analyze", referenceBody))
+
+	if len(got.ModeDamping) != len(got.Modes) {
+		t.Fatalf("got %d damping entries for %d modes", len(got.ModeDamping), len(got.Modes))
+	}
+	first := got.ModeDamping[0]
+	if math.Abs(first.FreqHz-57.1667) > 0.1 {
+		t.Fatalf("damping[0] is at %v Hz, want the B4 golden's 57.17", first.FreqHz)
+	}
+	if !first.OutOfBandRange {
+		t.Error("the 57.17 Hz mode is below the catalog's lowest band and must be marked")
+	}
+	if first.BandHz != 125 {
+		t.Errorf("bandHz = %v, want 125", first.BandHz)
+	}
+	if math.Abs(first.RT60S-got.RT60.Eyring[0]) > 1e-12 {
+		t.Errorf("rt60S = %v, want the response's own rt60.eyring[125] = %v",
+			first.RT60S, got.RT60.Eyring[0])
+	}
+	if math.Abs(first.TauS-0.179228) > 1e-5 {
+		t.Errorf("tauS = %v, want 0.179228", first.TauS)
+	}
+	if math.Abs(first.BandwidthHz-0.888520) > 1e-5 {
+		t.Errorf("bandwidthHz = %v, want 0.888520 (2.2/2.476025)", first.BandwidthHz)
+	}
+}
+
 func TestWrongMethodIsRejected(t *testing.T) {
 	rec := get(t, "/api/analyze")
 	if rec.Code != http.StatusMethodNotAllowed {

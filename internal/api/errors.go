@@ -20,6 +20,7 @@ const (
 	CodeInvalidDimension  = "INVALID_DIMENSION"
 	CodeInvalidAperture   = "INVALID_APERTURE"
 	CodeApertureExceeds   = "APERTURE_EXCEEDS_WALL"
+	CodeApertureOverlap   = "APERTURE_OVERLAP"
 	CodeUnknownMaterial   = "UNKNOWN_MATERIAL"
 	CodeUnknownSurface    = "UNKNOWN_SURFACE"
 	CodeSurfaceOverflow   = "SURFACE_OVERFLOW"
@@ -111,6 +112,19 @@ func classify(err error) *apiError {
 			Detail: map[string]any{
 				"index": afe.Index, "wall": string(afe.Wall),
 				"dimension": afe.Dimension, "valueM": afe.ValueM, "limitM": afe.LimitM,
+			},
+		}
+	}
+
+	// Two openings placed on top of each other: structurally impossible, so the
+	// 400 family, but a distinct code because the fix is to move one of them
+	// rather than to shrink either.
+	var aoe *geom.ApertureOverlapError
+	if errors.As(err, &aoe) {
+		return &apiError{
+			Status: http.StatusBadRequest, Code: CodeApertureOverlap, Msg: aoe.Error(),
+			Detail: map[string]any{
+				"indexA": aoe.IndexA, "indexB": aoe.IndexB, "wall": string(aoe.Wall),
 			},
 		}
 	}
