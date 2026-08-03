@@ -256,8 +256,10 @@ export function createCurve(svg, { reducedMotion = () => false } = {}) {
      * @param {object} p
      * @param {Array}  p.modes       modes[] from the current analysis
      * @param {Array}  p.damping     modeDamping[], parallel to modes
-     * @param {Array}  p.ghostModes  modes[] from the untreated analysis
-     * @param {Array}  p.ghostDamping modeDamping[] from the untreated analysis
+     * @param {Array}  p.ghostModes  modes[] from the baseline analysis, always
+     *                               present: the same shell on its default
+     *                               finishes with every phonoabsorbent removed
+     * @param {Array}  p.ghostDamping modeDamping[] from the baseline analysis
      */
     update({ modes, damping, ghostModes, ghostDamping, fMaxHz, schroederHz }) {
       const freqs = frequencies(fMaxHz);
@@ -267,9 +269,13 @@ export function createCurve(svg, { reducedMotion = () => false } = {}) {
         return;
       }
 
-      // The reference is taken once, from the untreated curve, and reused for
-      // the treated one: recomputing it per analysis would re-zero the axis and
-      // hide the very change the chart exists to show.
+      // The reference is taken from the untreated curve and shared with the
+      // treated one, so treatment alone never re-zeroes the axis and hides the
+      // very change the chart exists to show. It is re-derived on every update
+      // because the untreated curve itself moves when the room or the modal
+      // ceiling does; freezing it at the first analysis would leave the axis
+      // describing a room the user has since resized. The copy under the chart
+      // says exactly this — the two must not drift apart again.
       //
       // It puts the untreated room's tallest peak at +6 dB rather than at the
       // top of the axis, leaving HEADROOM_DB of room above it. Absorbing the
@@ -277,7 +283,11 @@ export function createCurve(svg, { reducedMotion = () => false } = {}) {
       // is the taller one. Spending the headroom upward and clipping the deep
       // valleys instead is the right trade, because the valleys between razor
       // peaks carry no information and the merged hump is the whole lesson.
-      const ghostRaw = rawCurve(freqs, ghostModes || modes, ghostDamping || damping);
+      //
+      // ghostModes is always supplied by the caller. It is never defaulted to
+      // `modes`: that collapse drew the ghost exactly under the live path and
+      // made an absent baseline look like an identical one.
+      const ghostRaw = rawCurve(freqs, ghostModes, ghostDamping);
       let ref = -Infinity;
       for (const v of ghostRaw) if (v > ref) ref = v;
       ref -= DB_TOP - HEADROOM_DB;

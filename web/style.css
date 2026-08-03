@@ -305,14 +305,14 @@ h3 { margin: 0; font: 600 var(--t-h3)/1.3 var(--sans); }
 .field > label { font-size: var(--t-small); font-weight: 500; }
 .field-row { display: flex; align-items: center; gap: var(--s2); }
 
-.field-row input[type="number"], .aperture input[type="number"] {
+.field-row input[type="number"], .patch input[type="number"] {
   font: 400 var(--t-num)/1.4 var(--mono);
   font-variant-numeric: tabular-nums slashed-zero;
   color: var(--graphite); background: var(--plaster);
   border: 1px solid var(--graphite-24); border-radius: var(--r-control);
   padding: 8px var(--s2); width: 100px; min-height: 44px;
 }
-.aperture input[type="number"] { width: 100%; }
+.patch input[type="number"] { width: 100%; }
 .unit { font-size: var(--t-micro); color: var(--graphite-72); }
 
 input[type="range"] {
@@ -347,14 +347,20 @@ select {
 }
 select[disabled] { color: var(--graphite-24); }
 
-/* ── Openings ───────────────────────────────────────────────────────────── */
+/* ── Objects ────────────────────────────────────────────────────────────── */
 
-.aperture {
+/* A patch is one claim on a surface: the surface's own finish, or one door,
+   window or phonoabsorbent attached to it. They all live inside a surface
+   accordion, so they are raised off it rather than ruled apart from it. */
+.patch {
   background: var(--plaster); border-radius: var(--r-panel); box-shadow: var(--elev);
-  padding: var(--s4); margin-bottom: var(--s3);
+  padding: var(--s4);
   display: flex; flex-direction: column; gap: var(--s3);
 }
-.aperture-title { margin: 0; font: 600 var(--t-small)/1.3 var(--mono); }
+.patch-title {
+  margin: 0; font: 600 var(--t-eyebrow)/1.2 var(--mono);
+  letter-spacing: .14em; text-transform: uppercase;
+}
 .aperture-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: var(--s3);
@@ -372,20 +378,44 @@ select[disabled] { color: var(--graphite-24); }
 
 /* ── Surfaces ───────────────────────────────────────────────────────────── */
 
-.surface {
-  border-top: 1px solid var(--graphite-12);
-  padding: var(--s4) 0;
-  display: flex; flex-direction: column; gap: var(--s2);
+/* One <details> per surface, closed until asked for. The header keeps carrying
+   the name, the area and what is applied while it is closed — a collapsed row
+   that says nothing costs the reader a click to learn there was nothing to
+   learn. */
+.surface { border-top: 1px solid var(--graphite-12); }
+/* The flex row is a child of <summary> rather than <summary> itself: setting
+   `display` on a summary element stops it toggling in Safari. */
+.surface-head { padding: var(--s4) 0; cursor: pointer; list-style: none; }
+.surface-head::-webkit-details-marker { display: none; }
+.surface-head::marker { content: ''; }
+.surface-head-row { display: flex; align-items: baseline; gap: var(--s3); }
+.surface-marker {
+  flex: none; align-self: center;
+  width: 8px; height: 8px;
+  border-right: 1.5px solid var(--graphite-72);
+  border-bottom: 1.5px solid var(--graphite-72);
+  transform: rotate(-45deg);
+  transition: transform 140ms var(--ease);
 }
-.surface-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); }
+.surface[open] > .surface-head .surface-marker { transform: rotate(45deg); }
+.surface-head:hover .surface-marker { border-color: var(--bronze); }
+.surface-title { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .surface-name {
   font: 500 var(--t-eyebrow)/1.2 var(--mono);
   letter-spacing: .14em; text-transform: uppercase;
 }
+.surface-summary {
+  font-size: var(--t-micro); color: var(--graphite-72);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
 .surface-area {
   font-family: var(--mono); font-size: var(--t-micro);
   font-variant-numeric: tabular-nums slashed-zero;
-  display: flex; gap: var(--s2); align-items: baseline;
+  display: flex; gap: var(--s2); align-items: baseline; flex: none;
+}
+.surface-body {
+  display: flex; flex-direction: column; gap: var(--s3);
+  padding: 0 0 var(--s4);
 }
 .formula-chip {
   color: var(--graphite-72);
@@ -646,4 +676,7 @@ select[disabled] { color: var(--graphite-24); }
 
 @media (prefers-reduced-motion: reduce) {
   .chip.is-computing::after { animation: none; transform: scaleX(1); }
+  /* The chevron still turns to say which way the accordion is; it just stops
+     taking time over it. */
+  .surface-marker { transition: none; }
 }

@@ -155,20 +155,22 @@
         </div>
         <div class="errorcard" id="dimension-error" hidden></div>
 
-        <h3 class="rule-heading">Openings</h3>
-        <div id="apertures"></div>
-        <p class="empty" id="apertures-empty" hidden>
-          No openings. A bare room is a legitimate room &mdash; add a door or a
-          window if yours has one.
+        <h3 class="rule-heading">Objects</h3>
+        <p class="empty" id="objects-empty" hidden>
+          Nothing in this room but its six surfaces. A bare room is a legitimate
+          room &mdash; add a door, a window or a phonoabsorbent if yours has one.
         </p>
         <div class="stage-actions">
           <button type="button" class="button" id="btn-add-door">+ Add a door</button>
           <button type="button" class="button" id="btn-add-window">+ Add a window</button>
+          <button type="button" class="button" id="btn-add-phonoabsorbent">+ Add a phonoabsorbent</button>
         </div>
         <div class="errorcard" id="aperture-error" hidden></div>
         <p class="note">
-          Position is drawn, not modelled: absorption depends on an
-          opening&#8217;s area, not on where it sits.
+          Every object opens in the panel of the surface it belongs to, under
+          Surfaces below. Position is drawn, not modelled: absorption depends on
+          an object&#8217;s area, not on where it sits &mdash; so a
+          phonoabsorbent has an area and no position at all.
         </p>
       </section>
 
@@ -225,10 +227,11 @@
         <p class="note" id="curve-note">
           Peak width &Delta;f = 2.2 / RT60 in that band. Absorb the bass and the
           peaks widen and merge; the frequencies themselves never move. The
-          decibel axis is relative to the untreated room and fixed once, so read
-          the shape rather than the height.
+          decibel axis is relative to this room untreated: it is re-derived
+          whenever the room or the modal ceiling changes, and never re-zeroed by
+          treatment alone, so read the shape rather than the height.
         </p>
-        <p class="note ghost-key"><span class="ghost-swatch" aria-hidden="true"></span> Untreated, for comparison.</p>
+        <p class="note ghost-key" id="ghost-key"><span class="ghost-swatch" aria-hidden="true"></span> <span id="ghost-key-text">Untreated, for comparison.</span></p>
       </div>
     </div>
   </section>

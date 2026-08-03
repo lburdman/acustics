@@ -7,9 +7,7 @@ import { createStage, fieldAt } from './stage.js';
 import { createCurve } from './curve.js';
 import { createRail } from './rail.js';
 import { createReadings } from './readings.js';
-import {
-  initialState, derivedSurfaces, analyzePayload, isUntreated,
-} from './state.js';
+import { initialState, derivedSurfaces, analyzePayload } from './state.js';
 import { fixed, ms, clock, modeIndex, modeType } from './format.js';
 
 const DEBOUNCE_MS = 350;
@@ -36,10 +34,10 @@ const dom = {
   inLx: $('in-lx'), inLy: $('in-ly'), inLz: $('in-lz'), inFmax: $('in-fmax'),
   rngLx: $('rng-lx'), rngLy: $('rng-ly'), rngLz: $('rng-lz'),
   dimensionError: $('dimension-error'),
-  apertures: $('apertures'),
-  aperturesEmpty: $('apertures-empty'),
+  objectsEmpty: $('objects-empty'),
   btnAddDoor: $('btn-add-door'),
   btnAddWindow: $('btn-add-window'),
+  btnAddPhonoabsorbent: $('btn-add-phonoabsorbent'),
   apertureError: $('aperture-error'),
   absorptionEyebrow: $('absorption-eyebrow'),
   surfaces: $('surfaces'),
@@ -56,6 +54,8 @@ const dom = {
   bandFootnote: $('band-footnote'),
   modalError: $('modal-error'),
   curve: $('curve'),
+  ghostKey: $('ghost-key'),
+  ghostKeyText: $('ghost-key-text'),
 
   schroeder: $('schroeder'),
   schroederValue: $('schroeder-value'),
@@ -81,7 +81,8 @@ const isReduced = () => reduceMotion.matches;
 const state = initialState();
 let catalog = null;
 let current = null;      // the latest analysis
-let untreated = null;    // the same room with nothing treated
+let untreated = null;    // the baseline: the same shell on its default finishes
+let coincident = false;  // true when the two payloads are byte-for-byte the same
 let inFlight = null;     // AbortController
 let debounceHandle = 0;
 let devAssertionDone = false;
@@ -214,6 +215,28 @@ function setStatus(kind) {
 
 // ── The analysis pair ──────────────────────────────────────────────────────
 
+/**
+ * The baseline every comparison on this page is against: the same shell, the
+ * same openings in the same positions, the same modal ceiling, every surface on
+ * its server-side default finish and every phonoabsorbent gone. Apertures are
+ * never stripped — a baseline without the doors would be a different room, and
+ * the ghost would then be measuring the wrong thing.
+ */
+function baselinePayload(state, areas) {
+  return analyzePayload(state, areas, { untreated: true });
+}
+
+/**
+ * Whether the two payloads describe the same request. Both are built by
+ * analyzePayload, so their keys are emitted in the same order and a string
+ * comparison is a deep comparison. This is the only thing the second request is
+ * ever skipped on: skipping it because "nothing looks treated" is what used to
+ * alias the ghost onto the live curve and draw it invisibly underneath.
+ */
+function samePayload(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function schedule() {
   window.clearTimeout(debounceHandle);
   debounceHandle = window.setTimeout(run, DEBOUNCE_MS);
@@ -231,23 +254,27 @@ async function run() {
   const areas = derivedSurfaces(state);
   rail.pruneAssignments(areas);
 
-  const bare = isUntreated(state, areas);
   const payload = analyzePayload(state, areas, {});
-  const bareLoad = analyzePayload(state, areas, { untreated: true });
+  const basePayload = baselinePayload(state, areas);
+  // When the request is already the baseline the two answers are the same
+  // answer, so the second call is skipped and the curves genuinely coincide.
+  // The legend says so rather than implying a comparison that is not there.
+  const same = samePayload(payload, basePayload);
 
   try {
-    // Two requests in parallel. The untreated run is what supplies the ghost
+    // Two requests in parallel. The baseline run is what supplies the ghost
     // curve and the "was 723 Hz untreated" value; /api/compare cannot, because
     // its response is a table of reverberation times and carries neither
     // modeDamping nor schroederHz.
     const [a, b] = await Promise.all([
       api.analyze(payload, controller.signal),
-      bare ? Promise.resolve(null) : api.analyze(bareLoad, controller.signal),
+      same ? Promise.resolve(null) : api.analyze(basePayload, controller.signal),
     ]);
     if (controller.signal.aborted) return;
 
     current = a;
-    untreated = b || a;
+    untreated = same ? a : b;
+    coincident = same;
     clearErrors();
     afterAnalysis();
   } catch (err) {
@@ -269,6 +296,8 @@ function afterAnalysis() {
   if (state.selectedIndex >= (current.modes || []).length) state.selectedIndex = 0;
 
   readings.render(current, untreated, state.selectedIndex);
+  // The ghost is always handed over and always drawn. It is never left
+  // undefined for the curve to substitute the live series for.
   curve.update({
     modes: current.modes,
     damping: current.modeDamping,
@@ -277,6 +306,7 @@ function afterAnalysis() {
     fMaxHz: current.fMaxHz,
     schroederHz: current.schroederHz,
   });
+  updateGhostKey();
 
   // Areas come from the response once it exists: they are what the core
   // actually computed, not what the client re-derived.
@@ -286,6 +316,25 @@ function afterAnalysis() {
 
   if (!(current.modes || []).length) probeFirstResonance();
   runDevFieldAssertion();
+}
+
+/**
+ * The curve legend says which of three things the chart is actually showing.
+ *
+ *   nothing drawn  the ceiling is below the room's first mode, so the curve
+ *                  early-returns with a message and there is no key to give
+ *   coincident     the request is already the baseline, so the two curves are
+ *                  the same curve — stated plainly, not dressed as a comparison
+ *   otherwise      a real comparison, which is the line this page is for
+ */
+function updateGhostKey() {
+  const drawn = !!(current && (current.modes || []).length);
+  dom.ghostKey.hidden = !drawn;
+  if (!drawn) return;
+  dom.ghostKeyText.textContent = coincident
+    ? 'Nothing is applied yet, so the untreated room and this one are the same '
+      + 'curve — the grey line is exactly under the black one.'
+    : 'Untreated, for comparison.';
 }
 
 function assertDampingPairing(data) {
@@ -384,8 +433,11 @@ function drawDecayRuler(mode, damping) {
   if (!isReduced() || !damping) { dom.decayRuler.hidden = true; return; }
   dom.decayRuler.hidden = false;
 
-  const untreatedDamping = (untreated.modeDamping || [])[state.selectedIndex] || damping;
-  const span = Math.max(damping.rt60S, untreatedDamping.rt60S, 1e-3);
+  // The baseline's damping for this same mode, or nothing. It is never the live
+  // damping standing in for itself: a ghost aliased onto the live curve draws
+  // an invisible line and reads as "no difference" when there may be one.
+  const untreatedDamping = (untreated.modeDamping || [])[state.selectedIndex] || null;
+  const span = Math.max(damping.rt60S, untreatedDamping ? untreatedDamping.rt60S : 0, 1e-3);
   const W = 200;
   const H = 44;
 
@@ -404,21 +456,27 @@ function drawDecayRuler(mode, damping) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = dom.decayRulerSvg;
   svg.replaceChildren();
-  const ghost = document.createElementNS(ns, 'path');
-  ghost.setAttribute('d', pathFor(untreatedDamping.tauS));
-  ghost.setAttribute('fill', 'none');
-  ghost.setAttribute('stroke', 'rgba(23,29,30,.24)');
+  if (untreatedDamping) {
+    const ghost = document.createElementNS(ns, 'path');
+    ghost.setAttribute('d', pathFor(untreatedDamping.tauS));
+    ghost.setAttribute('fill', 'none');
+    ghost.setAttribute('stroke', 'rgba(23,29,30,.24)');
+    svg.appendChild(ghost);
+  }
   const now = document.createElementNS(ns, 'path');
   now.setAttribute('d', pathFor(damping.tauS));
   now.setAttribute('fill', 'none');
   now.setAttribute('stroke', '#171D1E');
   now.setAttribute('stroke-width', '1.5');
-  svg.append(ghost, now);
+  svg.appendChild(now);
 
+  const tail = !untreatedDamping ? ''
+    : coincident
+      ? ' · untreated: the same room'
+      : ` · untreated ${fixed(untreatedDamping.rt60S, 2)} s`;
   dom.decayRulerCaption.textContent =
     `Rings ${fixed(damping.rt60S, 2)} s at ${fixed(mode.freqHz, 2)} Hz — `
-    + `${Math.round(mode.freqHz * damping.rt60S)} cycles to silence · `
-    + `untreated ${fixed(untreatedDamping.rt60S, 2)} s`;
+    + `${Math.round(mode.freqHz * damping.rt60S)} cycles to silence${tail}`;
 }
 
 /**
