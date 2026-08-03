@@ -164,8 +164,14 @@ type MaterialsResponse struct {
 
 // MaterialDTO is one catalog row. Alpha is a slice rather than an array so that
 // a client decoding this type sees its length explicitly.
+//
+// Category and AppliesTo are the taxonomy a client filters on: what kind of
+// object this is, and which surface classes it may be assigned to. Neither
+// affects any computed figure (ADR 0019).
 type MaterialDTO struct {
-	ID    string    `json:"id"`
-	Name  string    `json:"name"`
-	Alpha []float64 `json:"alpha"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Alpha     []float64 `json:"alpha"`
+	Category  string    `json:"category"`
+	AppliesTo string    `json:"appliesTo"`
 }

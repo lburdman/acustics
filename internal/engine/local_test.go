@@ -117,7 +117,8 @@ func TestAnalyzeRespectsACancelledContext(t *testing.T) {
 func TestAnalyzeAcceptsACatalogOverride(t *testing.T) {
 	req := refRequest()
 	req.CatalogRaw = []byte(`{"version":"site","materials":[
-	  {"id":"concrete_painted","name":"Measured plaster","alpha":[0.5,0.5,0.5,0.5,0.5,0.5]}]}`)
+	  {"id":"concrete_painted","name":"Measured plaster","alpha":[0.5,0.5,0.5,0.5,0.5,0.5],
+	   "category":"structural","appliesTo":"all"}]}`)
 
 	got, err := engine.NewLocal().Analyze(context.Background(), req)
 	if err != nil {

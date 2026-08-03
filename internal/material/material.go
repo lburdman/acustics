@@ -8,6 +8,11 @@
 // than as Go literals so the seeds and any external override travel the same
 // decoding and validation path.
 //
+// Each material also carries a taxonomy — what kind of object it is, and which
+// surface classes it may be assigned to — so a client can filter a catalog this
+// size into something usable. Taxonomy is metadata: it enters no arithmetic, and
+// adding it moved no coefficient (ADR 0019).
+//
 // A published alpha value is not editable in place. Changing one changes every
 // RT60 golden derived from it, so it is a deliberate, versioned act — mint a new
 // version, leave the old one embedded — rather than a tweak. Provenance for
@@ -41,11 +46,17 @@ var seedJSON []byte
 //go:embed catalog_v1.json
 var seedV1JSON []byte
 
-// Material is one surface finish and its absorption per octave band.
+// Material is one surface finish and its absorption per octave band, plus the
+// taxonomy that says what kind of object it is and where it may go.
+//
+// Category and AppliesTo are metadata: they let a client filter the catalog, and
+// they take no part in any RT60 arithmetic. See taxonomy.go and ADR 0019.
 type Material struct {
-	ID    string        `json:"id"`
-	Name  string        `json:"name"`
-	Alpha octave.Values `json:"alpha"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Alpha     octave.Values `json:"alpha"`
+	Category  Category      `json:"category"`
+	AppliesTo AppliesTo     `json:"appliesTo"`
 }
 
 // Validate reports whether the material is physically usable.
@@ -66,6 +77,17 @@ func (m Material) Validate() error {
 		if a < 0 || a > 1 {
 			return &ValidationError{ID: m.ID, Reason: fmt.Sprintf("alpha at %s Hz = %v, must be within [0, 1]", b, a)}
 		}
+	}
+	// Taxonomy is required rather than defaulted, for the same reason a catalog
+	// override must declare its own version: a silently supplied value is a
+	// wrong label nobody was told about. An unclassified material would either
+	// vanish from every filtered list or turn up under a heading it does not
+	// belong to, and neither failure announces itself (ADR 0019).
+	if !m.Category.Valid() {
+		return &ValidationError{ID: m.ID, Reason: fmt.Sprintf("category %q must be one of %s", m.Category, categoryList)}
+	}
+	if !m.AppliesTo.Valid() {
+		return &ValidationError{ID: m.ID, Reason: fmt.Sprintf("appliesTo %q must be one of %s", m.AppliesTo, appliesToList)}
 	}
 	return nil
 }
@@ -184,9 +206,11 @@ func LoadJSON(r io.Reader) (*Set, error) {
 type document struct {
 	Version   string `json:"version"`
 	Materials []struct {
-		ID    string    `json:"id"`
-		Name  string    `json:"name"`
-		Alpha []float64 `json:"alpha"`
+		ID        string    `json:"id"`
+		Name      string    `json:"name"`
+		Alpha     []float64 `json:"alpha"`
+		Category  Category  `json:"category"`
+		AppliesTo AppliesTo `json:"appliesTo"`
 	} `json:"materials"`
 }
 
@@ -244,7 +268,7 @@ func apply(set *Set, r io.Reader, policy versionPolicy) (*Set, error) {
 			}
 		}
 
-		m := Material{ID: entry.ID, Name: entry.Name}
+		m := Material{ID: entry.ID, Name: entry.Name, Category: entry.Category, AppliesTo: entry.AppliesTo}
 		copy(m.Alpha[:], entry.Alpha)
 		if m.Name == "" {
 			m.Name = m.ID

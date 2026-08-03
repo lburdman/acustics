@@ -161,7 +161,13 @@ func (s *Server) handleMaterials(w http.ResponseWriter, r *http.Request) {
 	for _, m := range res.Materials {
 		alpha := make([]float64, octave.Count)
 		copy(alpha, m.Alpha[:])
-		out.Materials = append(out.Materials, MaterialDTO{ID: m.ID, Name: m.Name, Alpha: alpha})
+		out.Materials = append(out.Materials, MaterialDTO{
+			ID:        m.ID,
+			Name:      m.Name,
+			Alpha:     alpha,
+			Category:  string(m.Category),
+			AppliesTo: string(m.AppliesTo),
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

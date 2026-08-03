@@ -26,6 +26,7 @@ import (
 	"github.com/mburdman/acustics/internal/compare"
 	"github.com/mburdman/acustics/internal/damping"
 	"github.com/mburdman/acustics/internal/geom"
+	"github.com/mburdman/acustics/internal/material"
 	"github.com/mburdman/acustics/internal/modal"
 	"github.com/mburdman/acustics/internal/octave"
 	"github.com/mburdman/acustics/internal/stats"
@@ -136,7 +137,9 @@ type MaterialsResponse struct {
 
 // MaterialEntry is one catalog row on the wire.
 type MaterialEntry struct {
-	ID    string        `json:"id"`
-	Name  string        `json:"name"`
-	Alpha octave.Values `json:"alpha"`
+	ID        string             `json:"id"`
+	Name      string             `json:"name"`
+	Alpha     octave.Values      `json:"alpha"`
+	Category  material.Category  `json:"category"`
+	AppliesTo material.AppliesTo `json:"appliesTo"`
 }

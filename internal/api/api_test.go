@@ -444,6 +444,78 @@ func TestMaterialsReturnsTheCatalog(t *testing.T) {
 	}
 }
 
+// The taxonomy has to reach the client, or the filters it exists for cannot be
+// built (ADR 0019). Asserted on the decoded response rather than on the catalog
+// so that a DTO that quietly dropped either field is caught here.
+func TestMaterialsResponseCarriesTheTaxonomy(t *testing.T) {
+	rec := get(t, "/api/materials")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	got := decode[api.MaterialsResponse](t, rec)
+
+	categories := map[string]bool{
+		"structural": true, "door": true, "window": true,
+		"phonoabsorbent": true, "furnishing": true,
+	}
+	appliesTo := map[string]bool{"wall": true, "floor": true, "ceiling": true, "all": true}
+
+	seen := map[string]bool{}
+	for _, m := range got.Materials {
+		if !categories[m.Category] {
+			t.Errorf("material %q has category %q, which is not an admissible value", m.ID, m.Category)
+		}
+		if !appliesTo[m.AppliesTo] {
+			t.Errorf("material %q has appliesTo %q, which is not an admissible value", m.ID, m.AppliesTo)
+		}
+		seen[m.Category] = true
+	}
+	// All five categories must be reachable, or a filter tab comes back empty.
+	for c := range categories {
+		if !seen[c] {
+			t.Errorf("no material in the response carries category %q", c)
+		}
+	}
+
+	// Spot-check the two ends of the taxonomy on the wire.
+	for _, want := range []struct{ id, category, appliesTo string }{
+		{"door_wood", "door", "wall"},
+		{"carpet_thin", "furnishing", "floor"},
+		{"ceiling_tile_mineral", "phonoabsorbent", "ceiling"},
+		{"foam_50", "phonoabsorbent", "all"},
+	} {
+		found := false
+		for _, m := range got.Materials {
+			if m.ID != want.id {
+				continue
+			}
+			found = true
+			if m.Category != want.category || m.AppliesTo != want.appliesTo {
+				t.Errorf("material %q is %s/%s on the wire, want %s/%s",
+					want.id, m.Category, m.AppliesTo, want.category, want.appliesTo)
+			}
+		}
+		if !found {
+			t.Errorf("material %q missing from the response", want.id)
+		}
+	}
+}
+
+// The JSON keys are the client's contract, so they are asserted on the raw body
+// rather than through the DTO, which would agree with itself whatever it emits.
+func TestMaterialsResponseUsesTheAgreedJSONKeys(t *testing.T) {
+	rec := get(t, "/api/materials")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, key := range []string{`"category":`, `"appliesTo":`} {
+		if !strings.Contains(body, key) {
+			t.Errorf("the materials response does not carry the %s key", key)
+		}
+	}
+}
+
 // --- POST /api/compare -----------------------------------------------------
 
 func TestCompareReturnsATable(t *testing.T) {

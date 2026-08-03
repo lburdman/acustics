@@ -140,7 +140,13 @@ func (Local) Materials(ctx context.Context) (MaterialsResponse, error) {
 	cat := material.Catalog()
 	out := MaterialsResponse{Version: cat.Version()}
 	for _, m := range cat.All() {
-		out.Materials = append(out.Materials, MaterialEntry{ID: m.ID, Name: m.Name, Alpha: m.Alpha})
+		out.Materials = append(out.Materials, MaterialEntry{
+			ID:        m.ID,
+			Name:      m.Name,
+			Alpha:     m.Alpha,
+			Category:  m.Category,
+			AppliesTo: m.AppliesTo,
+		})
 	}
 	return out, nil
 }

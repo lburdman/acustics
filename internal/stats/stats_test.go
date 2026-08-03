@@ -358,7 +358,8 @@ func TestRTMidIsTheMeanOf500And1kAnd2k(t *testing.T) {
 // ln(0). Without the clamp an almost perfectly absorbing room returns +Inf.
 func TestMeanAlphaIsClampedBelowOne(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "perfect", Name: "Perfect absorber", Alpha: octave.Uniform(1.0)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "perfect", Name: "Perfect absorber", Alpha: octave.Uniform(1.0),
+		Category: material.CategoryPhonoabsorbent, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := stats.Compute(reference.Geometry(), stats.Plan{
@@ -385,7 +386,8 @@ func TestMeanAlphaIsClampedBelowOne(t *testing.T) {
 // than emit +Inf and poison the Schroeder frequency downstream, reject it.
 func TestZeroAbsorptionIsATypedErrorNotInfinity(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "mirror", Name: "Perfect reflector", Alpha: octave.Uniform(0)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "mirror", Name: "Perfect reflector", Alpha: octave.Uniform(0),
+		Category: material.CategoryStructural, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := stats.Compute(reference.Geometry(), stats.Plan{
@@ -441,7 +443,8 @@ func TestGoldenB2EyringNeverExceedsSabine(t *testing.T) {
 // -ln(1-x) -> x as x -> 0. This pins down that they are the same physics.
 func TestEyringConvergesToSabineAsAbsorptionVanishes(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "faint", Name: "Nearly reflective", Alpha: octave.Uniform(0.0005)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "faint", Name: "Nearly reflective", Alpha: octave.Uniform(0.0005),
+		Category: material.CategoryStructural, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := stats.Compute(reference.Geometry(), stats.Plan{
