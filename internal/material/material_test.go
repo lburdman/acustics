@@ -130,8 +130,8 @@ func TestSeedCatalogMatchesThePRDTable(t *testing.T) {
 
 func TestDefaultCatalogHoldsTheResearchedAdditions(t *testing.T) {
 	c := material.Catalog()
-	if got, want := len(c.All()), 46; got != want {
-		t.Fatalf("catalog holds %d materials, want %d (7 from PRD §7 + 39 researched)", got, want)
+	if got, want := len(c.All()), 47; got != want {
+		t.Fatalf("catalog holds %d materials, want %d (7 from PRD §7 + 39 researched + the open aperture)", got, want)
 	}
 	// Spot-check one addition per category against its published row.
 	for id, want := range map[string]octave.Values{

@@ -210,8 +210,8 @@ func TestMaterialsReturnsThePinnedCatalog(t *testing.T) {
 	if got.Version != material.CatalogVersion {
 		t.Errorf("Version = %q, want %q", got.Version, material.CatalogVersion)
 	}
-	if len(got.Materials) != 46 {
-		t.Errorf("got %d materials, want 46", len(got.Materials))
+	if len(got.Materials) != 47 {
+		t.Errorf("got %d materials, want 47", len(got.Materials))
 	}
 	for _, m := range got.Materials {
 		if m.ID == "" || m.Name == "" {

@@ -153,13 +153,13 @@ are recorded and an ADR explains which one is wrong.
 The material catalog is versioned and pinned
 ([ADR 0004](docs/adr/0004-octave-band-vector-and-pinned-catalog.md)) because
 every RT60 golden is the arithmetic consequence of its α values. `v2` is the
-default — 46 materials — and `v1`, the PRD §7 seven, stays frozen and embedded so
+default — 47 materials — and `v1`, the PRD §7 seven, stays frozen and embedded so
 results recorded against it remain reproducible. A test asserts that v2 carries
 every v1 coefficient unchanged, which is what lets the catalog grow without any
 golden silently measuring a different room
 ([ADR 0014](docs/adr/0014-catalog-v2-researched-materials.md)).
 
-Provenance for all 46 materials — publication, measurement standard, and every
+Provenance for all 47 materials — publication, measurement standard, and every
 clamped value — is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOURCES.md). No
 coefficient was interpolated, estimated or invented.
 

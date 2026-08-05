@@ -16,6 +16,7 @@ var (
 		"structural":     true,
 		"door":           true,
 		"window":         true,
+		"aperture":       true,
 		"phonoabsorbent": true,
 		"furnishing":     true,
 	}
@@ -32,6 +33,7 @@ func TestTaxonomyConstantsMatchTheirWireValues(t *testing.T) {
 		material.CategoryStructural:     "structural",
 		material.CategoryDoor:           "door",
 		material.CategoryWindow:         "window",
+		material.CategoryAperture:       "aperture",
 		material.CategoryPhonoabsorbent: "phonoabsorbent",
 		material.CategoryFurnishing:     "furnishing",
 	} {
@@ -106,6 +108,7 @@ func TestCatalogTaxonomyIsAsClassified(t *testing.T) {
 		"parquet_concrete":     {material.CategoryStructural, material.AppliesToFloor},
 		"door_wood":            {material.CategoryDoor, material.AppliesToWall},
 		"glass_double":         {material.CategoryWindow, material.AppliesToWall},
+		"aperture_open":        {material.CategoryAperture, material.AppliesToWall},
 		"mineralwool_panel_50": {material.CategoryPhonoabsorbent, material.AppliesToAll},
 		"ceiling_tile_mineral": {material.CategoryPhonoabsorbent, material.AppliesToCeiling},
 		"carpet_heavy":         {material.CategoryFurnishing, material.AppliesToFloor},
@@ -176,17 +179,40 @@ func TestSurfaceBoundMaterialsAreNotUniversal(t *testing.T) {
 	}
 }
 
-// A door leaf and a pane of glass live in a wall: geom relocates their area out
-// of the wall that contains them rather than adding new enclosing area, so the
-// wall is the only surface either can be assigned to.
+// A door leaf, a pane of glass and the empty hole where either of them would go
+// all live in a wall: geom relocates their area out of the wall that contains
+// them rather than adding new enclosing area, so the wall is the only surface
+// any of them can be assigned to.
 func TestOpeningsBelongToWalls(t *testing.T) {
 	for _, m := range material.Catalog().All() {
-		if m.Category != material.CategoryDoor && m.Category != material.CategoryWindow {
+		if m.Category != material.CategoryDoor && m.Category != material.CategoryWindow &&
+			m.Category != material.CategoryAperture {
 			continue
 		}
 		if m.AppliesTo != material.AppliesToWall {
 			t.Errorf("material %q is a %s but applies to %q; an opening is cut out of a wall",
 				m.ID, m.Category, m.AppliesTo)
+		}
+	}
+}
+
+// An open aperture is not a measurement, it is a definition: the "open window
+// unit" the sabin itself derives from. Kuttruff, Room Acoustics §2.4 — an open
+// window is a laterally bounded surface behind which free space extends, its
+// wall impedance is Z = rho0*c/cos(theta), so R = 0 and alpha = 1 at every angle
+// of incidence and therefore in every band. A value below 1 in any band would
+// not be a refinement, it would be a different physical claim (ADR 0020).
+func TestOpenApertureAbsorbsCompletelyInEveryBand(t *testing.T) {
+	m, ok := material.Catalog().Get("aperture_open")
+	if !ok {
+		t.Fatal("aperture_open missing from the default catalog")
+	}
+	if m.Category != material.CategoryAperture {
+		t.Errorf("aperture_open category = %q, want %q", m.Category, material.CategoryAperture)
+	}
+	for _, b := range octave.Bands() {
+		if m.Alpha[b] != 1.0 {
+			t.Errorf("aperture_open alpha at %s Hz = %v, want exactly 1.0", b, m.Alpha[b])
 		}
 	}
 }

@@ -141,7 +141,7 @@ values:
 
 ```
 GEOMETRY · exact
-ABSORPTION · catalog v2 · 46 materials
+ABSORPTION · catalog v2 · 47 materials
 MODAL MODEL · valid below 728 Hz
 STATISTICAL MODEL · valid above 728 Hz
 ```

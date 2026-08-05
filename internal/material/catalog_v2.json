@@ -644,6 +644,20 @@
       ],
       "category": "furnishing",
       "appliesTo": "floor"
+    },
+    {
+      "id": "aperture_open",
+      "name": "Open aperture (free field)",
+      "alpha": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "category": "aperture",
+      "appliesTo": "wall"
     }
   ]
 }

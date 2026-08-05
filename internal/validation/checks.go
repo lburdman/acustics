@@ -44,7 +44,7 @@ func checkB1(r *golden.Report) {
 		golden.RelPct(0.001),
 		"m²", "an aperture relocates area out of its wall, it never adds any")
 
-	r.Int("B1", "Materials in the pinned catalog", 46, len(material.Catalog().All()))
+	r.Int("B1", "Materials in the pinned catalog", 47, len(material.Catalog().All()))
 	r.Int("B1", "Materials in the frozen v1 reference", 7, len(material.CatalogV1().All()))
 	r.Bool("B1", "Catalog version is the pinned default",
 		true, material.Catalog().Version() == material.CatalogVersion)

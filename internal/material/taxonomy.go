@@ -1,7 +1,7 @@
 package material
 
 // Category names what kind of object a material is, so a client can present the
-// catalog as a few coherent lists instead of one 46-row dropdown.
+// catalog as a few coherent lists instead of one 47-row dropdown.
 //
 // The axis is *purpose*, not performance. A heavy velour curtain and a 50 mm
 // mineral-wool panel absorb comparably at 1 kHz, but only one of them was
@@ -22,6 +22,15 @@ const (
 	// CategoryWindow is glazing.
 	CategoryWindow Category = "window"
 
+	// CategoryAperture is the absence of a leaf: a door or window standing
+	// open, which is free space rather than a material and absorbs everything
+	// that reaches it (ADR 0020). It is deliberately not `door` or `window`,
+	// because those name what an opening is *filled with*, and this names the
+	// case where it is filled with nothing. Keeping it separate is also what
+	// stops it appearing in the type dropdowns: "open" is a state of an
+	// opening, chosen with a slider, never a leaf a user picks.
+	CategoryAperture Category = "aperture"
+
 	// CategoryPhonoabsorbent is a purpose-made acoustic absorber: the mineral
 	// wool, glass wool, foam, polyester, perforated, membrane, wood-wool and
 	// acoustic-ceiling-tile families.
@@ -34,16 +43,16 @@ const (
 )
 
 // categoryList is the admissible set, spelled out for the rejection message.
-const categoryList = `"structural", "door", "window", "phonoabsorbent" or "furnishing"`
+const categoryList = `"structural", "door", "window", "aperture", "phonoabsorbent" or "furnishing"`
 
-// Valid reports whether c is one of the five defined categories.
+// Valid reports whether c is one of the six defined categories.
 //
 // The zero value is not valid. A material with no category is invisible to every
 // filter that uses one, and being invisible in a UI is a far quieter failure
 // than being refused at decode time.
 func (c Category) Valid() bool {
 	switch c {
-	case CategoryStructural, CategoryDoor, CategoryWindow, CategoryPhonoabsorbent, CategoryFurnishing:
+	case CategoryStructural, CategoryDoor, CategoryWindow, CategoryAperture, CategoryPhonoabsorbent, CategoryFurnishing:
 		return true
 	}
 	return false

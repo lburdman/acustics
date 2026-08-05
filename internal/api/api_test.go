@@ -423,8 +423,8 @@ func TestMaterialsReturnsTheCatalog(t *testing.T) {
 	if got.Version != "v2" {
 		t.Errorf("version = %q, want v2", got.Version)
 	}
-	if len(got.Materials) != 46 {
-		t.Fatalf("got %d materials, want 46", len(got.Materials))
+	if len(got.Materials) != 47 {
+		t.Fatalf("got %d materials, want 47", len(got.Materials))
 	}
 	for _, m := range got.Materials {
 		if len(m.Alpha) != 6 {
@@ -455,7 +455,7 @@ func TestMaterialsResponseCarriesTheTaxonomy(t *testing.T) {
 	got := decode[api.MaterialsResponse](t, rec)
 
 	categories := map[string]bool{
-		"structural": true, "door": true, "window": true,
+		"structural": true, "door": true, "window": true, "aperture": true,
 		"phonoabsorbent": true, "furnishing": true,
 	}
 	appliesTo := map[string]bool{"wall": true, "floor": true, "ceiling": true, "all": true}
@@ -470,7 +470,7 @@ func TestMaterialsResponseCarriesTheTaxonomy(t *testing.T) {
 		}
 		seen[m.Category] = true
 	}
-	// All five categories must be reachable, or a filter tab comes back empty.
+	// Every category must be reachable, or a filter tab comes back empty.
 	for c := range categories {
 		if !seen[c] {
 			t.Errorf("no material in the response carries category %q", c)

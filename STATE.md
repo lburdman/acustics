@@ -101,7 +101,7 @@ as `internal/stats`. All twelve band-method pairs agree to within 1.06e-6 of the
 predicted +0.0707% Sabine-constant offset.
 [ADR 0013](docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md).
 
-### 7. The catalog is now v2, 46 materials
+### 7. The catalog is now v2, 47 materials
 
 PRD §7's seven are frozen as `v1` and still embedded; `v2` adds 39 researched
 materials and alters nothing. A test asserts every v1 coefficient survives
