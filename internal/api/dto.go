@@ -47,10 +47,22 @@ type Assignment struct {
 	Surface    geom.SurfaceID `json:"surface"`
 	MaterialID string         `json:"materialId"`
 	AreaM2     *float64       `json:"areaM2,omitempty"`
+
+	// Position is optional and says where on the surface the patch sits, as a
+	// rectangle in that surface's own coordinates — the same four numbers, named
+	// the same way, that already position an aperture. Omitting it is valid and
+	// means what it always meant: spread the treatment over the surface.
+	//
+	// It moves no statistical figure. What it moves is the per-mode damping in
+	// `modeDamping`, where absorption at a pressure antinode does far more than
+	// the same absorption at a node (ADR 0021).
+	Position *geom.Rect `json:"position,omitempty"`
 }
 
 func (a Assignment) toPlan() stats.Assignment {
-	return stats.Assignment{Surface: a.Surface, MaterialID: a.MaterialID, AreaM2: a.AreaM2}
+	return stats.Assignment{
+		Surface: a.Surface, MaterialID: a.MaterialID, AreaM2: a.AreaM2, Position: a.Position,
+	}
 }
 
 // AnalysisResponse is the PRD §5 response shape.

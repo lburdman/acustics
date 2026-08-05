@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-01 15:37:55 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-05 22:44:29 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.
@@ -42,7 +42,7 @@ orientation and never gate a batch (ADR 0006).
 | B1 | Ceiling area | 8.1 m² | 8.1 m² | ±0.5% | +0.000% | PASS |
 | B1 | Net wall area (apertures subtracted) | 26.56 m² | 26.558 m² | ±0.5% | -0.008% | PASS |
 | B1 | Area conservation: S_total equals the bare enclosure <br><sub>an aperture relocates area out of its wall, it never adds any</sub> | 46.182 m² | 46.182 m² | ±0.001% | +0.000% | PASS |
-| B1 | Materials in the pinned catalog | 46 | 46 | exact | — | PASS |
+| B1 | Materials in the pinned catalog | 47 | 47 | exact | — | PASS |
 | B1 | Materials in the frozen v1 reference | 7 | 7 | exact | — | PASS |
 | B1 | Catalog version is the pinned default | true | true | exact | — | PASS |
 | B1 | v2 carries every v1 coefficient unchanged | true | true | exact | — | PASS |

@@ -57,6 +57,24 @@ const decayDecades = 6
 // one, which is the whole point of the figure.
 func Tau(rt60S float64) float64 { return rt60S / (decayDecades * math.Ln10) }
 
+// DecayConstant returns δ, the rate at which a mode's pressure envelope decays
+// as e^(−δt), in s⁻¹, for a given RT60. It is 3·ln(10)/RT60 = 1/(2·[Tau]).
+//
+// δ rather than τ is the quantity the modal calculation produces first, because
+// it is what first-order perturbation theory yields directly: a surface integral
+// over the mode's own pressure distribution divided by a volume integral, in
+// units of c times inverse length. See [Distribution.Delta].
+func DecayConstant(rt60S float64) float64 { return decayDecades / 2 * math.Ln10 / rt60S }
+
+// ReverberationTime returns the RT60 whose pressure envelope decays at δ. It is
+// [DecayConstant] read backwards, and it is how a modal damping constant is
+// stated in the units the rest of the response speaks.
+//
+// Stating it this way is deliberate: the modal figure and the statistical one
+// then differ in value, not in kind, so a client can put them side by side and
+// a reader can see how far placement moved the answer.
+func ReverberationTime(deltaPerS float64) float64 { return decayDecades / 2 * math.Ln10 / deltaPerS }
+
 // Bandwidth returns a mode's half-power bandwidth in hertz for a given RT60.
 //
 // A long decay is a narrow, sharply tuned resonance; a short one is a broad,
@@ -65,6 +83,22 @@ func Tau(rt60S float64) float64 { return rt60S / (decayDecades * math.Ln10) }
 // low end without moving a single mode: neighbouring peaks that were two
 // separate spikes broaden until they overlap into one shelf.
 func Bandwidth(rt60S float64) float64 { return BandwidthConstant / rt60S }
+
+// Source says how a mode's damping was derived.
+type Source string
+
+const (
+	// Banded means the figures come from the octave band's reverberation time
+	// alone, so every mode in a band shares them. This is what a plan that
+	// positions no absorption gets, and it is what this package has always
+	// returned.
+	Banded Source = "BANDED"
+
+	// Placed means the figures come from the overlap of the room's absorption
+	// with this mode's own pressure distribution, so two modes in one band
+	// differ and moving a panel moves the number. See [Distribution.Delta].
+	Placed Source = "PLACED"
+)
 
 // Mode is the damping of one eigenmode.
 //
@@ -87,7 +121,17 @@ type Mode struct {
 	// RT60S is the reverberation time the two figures below were derived from.
 	// It is reported so an entry is self-describing: nothing else in the
 	// response says which band's decay a given mode inherited.
+	//
+	// When Source is [Placed] this is the mode's OWN reverberation time, back
+	// out of its damping constant, and it differs from BandRT60S — that is the
+	// entire point of positioning absorption. When Source is [Banded] the two
+	// are the same number.
 	RT60S float64 `json:"rt60S"`
+
+	// BandRT60S is the octave band's statistical reverberation time, always.
+	// It is the figure RT60S departs from when placement is taken into account,
+	// and carrying it means a client can show both without a second request.
+	BandRT60S float64 `json:"bandRT60S"`
 
 	// TauS is the mode's damping time constant in seconds, RT60/(6·ln 10). Its
 	// energy falls by 1/e in TauS and its pressure envelope in twice that. See
@@ -96,6 +140,15 @@ type Mode struct {
 
 	// BandwidthHz is the half-power bandwidth. See [Bandwidth].
 	BandwidthHz float64 `json:"bandwidthHz"`
+
+	// DeltaPerS is δ, the decay rate of the pressure envelope in s⁻¹. It is
+	// 3·ln(10)/RT60S on either path, and it is the quantity the modal
+	// calculation produces before anything is converted. See [DecayConstant].
+	DeltaPerS float64 `json:"deltaPerS"`
+
+	// Source says whether the figures came from the band alone or from where
+	// the absorption actually sits.
+	Source Source `json:"source"`
 
 	// OutOfBandRange marks a mode whose frequency falls outside the catalog's
 	// 125–4000 Hz octave grid, so RT60S is the nearest band's value rather than
@@ -138,6 +191,12 @@ func BandFor(freqHz float64) (octave.Band, bool) {
 // rt60 is one regime's vector, not both: Sabine and Eyring are two models of
 // the same physics and are never averaged (ADR 0006), so the caller picks which
 // one it is asking about.
+//
+// Every mode in a band gets the same answer here, because the band's RT60 is the
+// only thing this function is given: where the absorption sits is not in the
+// input, so it cannot be in the output. [Distribution.ForMode] is the version
+// that knows, and this one remains what a caller who has positioned nothing
+// gets — unchanged, to the last bit (ADR 0021).
 func For(freqHz float64, rt60 octave.Values) (Mode, error) {
 	if math.IsNaN(freqHz) || math.IsInf(freqHz, 0) || freqHz <= 0 {
 		return Mode{}, &InputError{
@@ -164,8 +223,11 @@ func For(freqHz float64, rt60 octave.Values) (Mode, error) {
 		Band:           b,
 		BandHz:         b.Hz(),
 		RT60S:          rt,
+		BandRT60S:      rt,
 		TauS:           Tau(rt),
 		BandwidthHz:    Bandwidth(rt),
+		DeltaPerS:      DecayConstant(rt),
+		Source:         Banded,
 		OutOfBandRange: clamped,
 	}, nil
 }
