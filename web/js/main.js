@@ -3,12 +3,16 @@
 // there is no Analyse button to press.
 
 import * as api from './api.js';
-import { createStage, fieldAt } from './stage.js';
+import { createStage, fieldAt, absorptionIntegral } from './stage.js';
 import { createCurve } from './curve.js';
 import { createRail } from './rail.js';
 import { createReadings } from './readings.js';
-import { initialState, derivedSurfaces, analyzePayload } from './state.js';
-import { fixed, ms, clock, modeIndex, modeType } from './format.js';
+import {
+  initialState, derivedSurfaces, analyzePayload,
+  HOSTABLE_SURFACES, DEFAULT_MATERIAL, APERTURE_OPEN,
+  objectFraction, openFraction, clamp01,
+} from './state.js';
+import { fixed, ms, clock, bandLabel, modeIndex, modeType } from './format.js';
 
 const DEBOUNCE_MS = 350;
 const $ = (id) => document.getElementById(id);
@@ -27,6 +31,19 @@ const dom = {
   btnPlay: $('btn-play'),
   btnStrike: $('btn-strike'),
   btnResetView: $('btn-reset-view'),
+  btnViewPrev: $('btn-view-prev'),
+  btnViewNext: $('btn-view-next'),
+  viewName: $('view-name'),
+  viewTicks: $('view-ticks'),
+  viewNote: $('view-note'),
+  viewStatus: $('view-status'),
+  scrub: $('scrub'),
+  scrubRange: $('scrub-range'),
+  scrubReadout: $('scrub-readout'),
+  legendPressure: $('legend-pressure'),
+  legendNote: $('legend-note'),
+  legendAbsorption: $('legend-absorption'),
+  legendAbsorptionNote: $('legend-absorption-note'),
   decayRuler: $('decay-ruler'),
   decayRulerSvg: $('decay-ruler-svg'),
   decayRulerCaption: $('decay-ruler-caption'),
@@ -38,6 +55,7 @@ const dom = {
   btnAddDoor: $('btn-add-door'),
   btnAddWindow: $('btn-add-window'),
   btnAddPhonoabsorbent: $('btn-add-phonoabsorbent'),
+  objectsNotice: $('objects-notice'),
   apertureError: $('aperture-error'),
   absorptionEyebrow: $('absorption-eyebrow'),
   surfaces: $('surfaces'),
@@ -86,6 +104,7 @@ let coincident = false;  // true when the two payloads are byte-for-byte the sam
 let inFlight = null;     // AbortController
 let debounceHandle = 0;
 let devAssertionDone = false;
+let devAbsorptionDone = false;
 let firstResonanceHz = null;
 
 const stage = createStage(dom.canvas, {
@@ -93,6 +112,10 @@ const stage = createStage(dom.canvas, {
     dom.canvas.hidden = true;
     dom.stageFallback.hidden = false;
   },
+  // Only the labels. Nothing is rebuilt for a view change — the still views draw
+  // geometry the scene already carries — and calling applyMode here would recur
+  // through setScene, which strikes, which restores the Room view.
+  onViewChange: () => syncView(),
 });
 
 const curve = createCurve(dom.curve, { reducedMotion: isReduced });
@@ -316,6 +339,7 @@ function afterAnalysis() {
 
   if (!(current.modes || []).length) probeFirstResonance();
   runDevFieldAssertion();
+  if (!devAbsorptionDone && catalog) { devAbsorptionDone = true; runDevAbsorptionCheck(); }
 }
 
 /**
@@ -380,6 +404,109 @@ function partnerOf(index) {
   return null;
 }
 
+/**
+ * The phonoabsorbents the stage draws: a rectangle on a host surface, in that
+ * surface's own (u, v) frame. Size and position are handed over unchanged, so
+ * the panel in the room is the panel in the rail and the area it covers is the
+ * same w · h the assignment patch charges absorption for — no re-derivation
+ * against a host area that the client and the core might round differently.
+ *
+ * A panel the surface has no room for claims nothing and is not drawn.
+ */
+function absorberPatches() {
+  const out = [];
+  for (const o of state.objects) {
+    if (o.category !== 'phonoabsorbent' || o.unplaced) continue;
+    if (!(o.widthM > 0 && o.heightM > 0)) continue;
+    out.push({
+      id: o.id, surface: o.hostSurface,
+      widthM: o.widthM, heightM: o.heightM,
+      offsetM: o.offsetM, sillM: o.sillM,
+      areaM2: o.widthM * o.heightM,
+    });
+  }
+  return out;
+}
+
+/** One material's absorption coefficient in one octave band, or null. */
+function alphaOf(materialId, band) {
+  if (!catalog || !materialId) return null;
+  const m = (catalog.materials || []).find((x) => x.id === materialId);
+  const a = m && Array.isArray(m.alpha) ? m.alpha[band] : null;
+  return Number.isFinite(a) ? a : null;
+}
+
+/**
+ * The α map the Absorption view shades: for every hostable surface, the
+ * coefficient of its bare finish plus one rectangle per thing laid over it, all
+ * in that surface's own (u, v) frame.
+ *
+ * THE BAND IS NOT DERIVED HERE. `band` is modeDamping[i].band, straight off the
+ * wire — the core has already decided which octave contains this mode's
+ * frequency, and re-deciding it in the browser is exactly how a client and a
+ * server come to disagree about a boundary case. The same index addresses
+ * catalog.bandsHz and every material's alpha[].
+ *
+ * Three kinds of area, and one rule each:
+ *
+ *   the bare surface   `coverage` is a fraction with no rectangle: the model
+ *                      says how much of a wall carries the chosen finish and
+ *                      never where, and the core's remainder hands what is left
+ *                      to the surface default. So the bare region gets the
+ *                      area-weighted blend of the two. Inventing a position for
+ *                      it would be drawing a decision nobody made.
+ *   a phonoabsorbent   its own material, or the surface default when it is
+ *                      untyped — which is precisely what the core's remainder
+ *                      gives that same area.
+ *   an opening         the blend of its leaf and free space, weighted by how far
+ *                      it is open. A shut door is its leaf; a fully open one is
+ *                      α = 1.0 in every band by definition (ADR 0020) and is the
+ *                      brightest thing this view can draw.
+ */
+function absorptionScene(band) {
+  if (!catalog || !Number.isInteger(band)) return null;
+  const areas = derivedSurfaces(state);
+  const surfaces = {};
+
+  for (const surface of HOSTABLE_SURFACES) {
+    const fallback = alphaOf(DEFAULT_MATERIAL[surface], band) ?? 0;
+    const base = state.assignments[surface];
+    const chosen = base && base.materialId ? alphaOf(base.materialId, band) : null;
+    const free = Math.max(0, 1 - objectFraction(state, areas, surface));
+    const cov = base ? Math.min(clamp01(base.coverage ?? 1), free) : 0;
+    const alpha = chosen === null || free <= 0
+      ? fallback
+      : (cov * chosen + (free - cov) * fallback) / free;
+    surfaces[surface] = { alpha, patches: [] };
+  }
+
+  for (const o of state.objects) {
+    if (!(o.widthM > 0 && o.heightM > 0)) continue;
+    const rect = {
+      offsetM: o.offsetM, sillM: o.sillM, widthM: o.widthM, heightM: o.heightM,
+    };
+    if (o.category === 'phonoabsorbent') {
+      if (o.unplaced) continue;
+      const host = surfaces[o.hostSurface];
+      if (!host) continue;
+      const alpha = (o.type ? alphaOf(o.type, band) : null)
+        ?? alphaOf(DEFAULT_MATERIAL[o.hostSurface], band) ?? 0;
+      host.patches.push({ ...rect, alpha });
+      continue;
+    }
+    const host = surfaces[o.onWall];
+    if (!host) continue;
+    const leaf = (o.type ? alphaOf(o.type, band) : null)
+      ?? alphaOf(DEFAULT_MATERIAL[o.hostSurface], band) ?? 0;
+    const open = openFraction(o);
+    const openAlpha = alphaOf(APERTURE_OPEN, band) ?? 1;
+    host.patches.push({ ...rect, alpha: open * openAlpha + (1 - open) * leaf });
+  }
+
+  const bandsHz = catalog.bandsHz || [];
+  return { band, bandHz: bandsHz[band] ?? null, surfaces };
+}
+
 function applyMode({ reframe = false } = {}) {
   if (!current || !stage) return;
   const modes = current.modes || [];
@@ -392,7 +519,14 @@ function applyMode({ reframe = false } = {}) {
     mode,
     tauS: damping ? damping.tauS : null,
     partner: mode ? partnerOf(state.selectedIndex) : null,
+    absorbers: absorberPatches(),
     reframe,
+    // The two extra views. Both are computed entirely client-side from data the
+    // page already holds: the α map from the catalog and the model, the sum from
+    // every mode's frequency, weight and τ as the core returned them.
+    absorption: damping ? absorptionScene(damping.band) : null,
+    modes,
+    damping: current.modeDamping || [],
   });
 
   if (!mode) {
@@ -400,9 +534,10 @@ function applyMode({ reframe = false } = {}) {
       ? `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling to see this room's first resonance at ${fixed(firstResonanceHz, 2)} Hz.`
       : `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling.`;
     dom.readoutDamping.textContent = '';
-    dom.canvas.setAttribute('aria-label',
+    canvasLabel =
       `Room ${fixed(state.room.lx, 2)} by ${fixed(state.room.ly, 2)} by ${fixed(state.room.lz, 2)} metres, `
-      + 'with no modes below the current ceiling and therefore no lattice.');
+      + 'with no modes below the current ceiling and therefore no lattice.';
+    syncView();
     dom.decayRuler.hidden = true;
     return;
   }
@@ -414,12 +549,13 @@ function applyMode({ reframe = false } = {}) {
     ? `Rings for ${fixed(damping.rt60S, 2)} s · τ ${ms(damping.tauS)} ms · Δf ${fixed(damping.bandwidthHz, 2)} Hz${dagger}`
     : '';
 
-  dom.canvas.setAttribute('aria-label',
+  canvasLabel =
     `Room ${fixed(state.room.lx, 2)} by ${fixed(state.room.ly, 2)} by ${fixed(state.room.lz, 2)} metres. `
     + `Mode ${modeIndex(mode)} at ${fixed(mode.freqHz, 2)} hertz, ${modeType(mode)}. `
     + (damping
       ? `Pressure decaying with a reverberation time of ${fixed(damping.rt60S, 2)} seconds.`
-      : ''));
+      : '');
+  syncView();
 
   drawDecayRuler(mode, damping);
 }
@@ -476,7 +612,11 @@ function drawDecayRuler(mode, damping) {
       : ` · untreated ${fixed(untreatedDamping.rt60S, 2)} s`;
   dom.decayRulerCaption.textContent =
     `Rings ${fixed(damping.rt60S, 2)} s at ${fixed(mode.freqHz, 2)} Hz — `
-    + `${Math.round(mode.freqHz * damping.rt60S)} cycles to silence${tail}`;
+    // The count is the room's own, in room time: the stage plays the decay
+    // slowed down and stops at the point the lattice goes dark, so it never
+    // shows all of these rings. Saying "in the room" keeps the number from
+    // reading as a caption of the animation.
+    + `${Math.round(mode.freqHz * damping.rt60S)} cycles in the room before silence${tail}`;
 }
 
 /**
@@ -532,6 +672,63 @@ async function runDevFieldAssertion() {
   }
 }
 
+/**
+ * Development-time check on the Absorption view's arithmetic. The view draws an
+ * integrand; this integrates it and holds the result against the core.
+ *
+ * For each of the first modes it reports
+ *
+ *   ∫_S α|ψ|² dS   the midpoint-rule sum over exactly the texels drawn
+ *   ∫_V |ψ|² dV    V / 2^(non-zero indices), exact for a rigid box
+ *   δₙ             (c/8)·S/V, in reciprocal seconds
+ *   δₙ / Δf        against modeDamping[].bandwidthHz
+ *
+ * The last column is the one to watch and it is NOT expected to be 1. The core's
+ * Δf is band-averaged — 2.2/RT60 from the Eyring value of the octave band (ADR
+ * 0017) — so it knows the band's total absorption and nothing about where that
+ * absorption sits, while this integral is position-dependent by construction.
+ * What must hold is that the ratio is STEADY within a band: the core's number is
+ * one number per band, so any wandering is this integrand's own error.
+ */
+function runDevAbsorptionCheck() {
+  const local = ['localhost', '127.0.0.1', '::1', ''].includes(location.hostname);
+  if (!local || !current || !catalog || !(current.modes || []).length) return;
+  const damping = current.modeDamping || [];
+  const rows = [];
+  for (let i = 0; i < current.modes.length && rows.length < 16; i++) {
+    const mode = current.modes[i];
+    const d = damping[i];
+    if (!d) continue;
+    const scene = absorptionScene(d.band);
+    if (!scene) continue;
+    const r = absorptionIntegral(state.room, mode, scene, current.speedOfSoundMps);
+    if (!r) continue;
+    rows.push({
+      mode: modeIndex(mode),
+      'f (Hz)': Number(mode.freqHz.toFixed(2)),
+      band: d.bandHz,
+      'S = ∫αψ²dS (m²)': Number(r.surfaceIntegral.toFixed(5)),
+      'V = ∫ψ²dV (m³)': Number(r.volumeIntegral.toFixed(5)),
+      'S/V (1/m)': Number((r.surfaceIntegral / r.volumeIntegral).toFixed(5)),
+      'δ (1/s)': Number(r.deltaN.toFixed(4)),
+      'Δf core (Hz)': Number(d.bandwidthHz.toFixed(4)),
+      'δ/Δf': Number((r.deltaN / d.bandwidthHz).toFixed(4)),
+    });
+  }
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const text = [
+    '[dev] absorption integrand self-check — δ = (c/8)·∫α|ψ|²dS / ∫|ψ|²dV',
+    cols.join('\t'),
+    ...rows.map((r) => cols.map((c) => r[c]).join('\t')),
+  ].join('\n');
+  console.info(text);
+  console.table(rows);
+  return text;
+}
+// Reachable from a one-shot headless run, which cannot click anything.
+window.__absorptionCheck = runDevAbsorptionCheck;
+
 // ── Stage controls ─────────────────────────────────────────────────────────
 
 function syncPlayButton() {
@@ -554,6 +751,142 @@ dom.btnPlay.addEventListener('click', () => {
 dom.btnStrike.addEventListener('click', () => stage && stage.strike());
 dom.btnResetView.addEventListener('click', () => stage && stage.resetView());
 dom.stageErrorRetry.addEventListener('click', () => run());
+
+// ── The view rotator ───────────────────────────────────────────────────────
+
+// Four of the five views need a word to be read. The Room view is what the page
+// has always shown and explains itself, so it gets none rather than a caption
+// saying "this is the room".
+const VIEW_NOTES = {
+  field: 'Held still. The sheets are where this mode’s pressure is zero.',
+  plan: 'One layer of the lattice at mid height, looking down.',
+  absorption: 'Ink is power leaving the room. A panel on a nodal plane absorbs '
+    + 'nothing; a corner is an antinode of every mode.',
+  sum: 'Every mode at once, not one. Scrub forward: the high ones die first.',
+};
+
+// The canvas describes the room and the mode; the view adds what is being done
+// with them. Kept apart so a view change never has to rebuild the mode's half of
+// the sentence, and a mode change never has to know which view is up.
+let canvasLabel = 'The room, waiting for its first analysis.';
+
+function syncView() {
+  if (!stage) return;
+  const views = stage.views;
+  const view = stage.view();
+  const prev = views[(view.index - 1 + views.length) % views.length];
+  const next = views[(view.index + 1) % views.length];
+
+  dom.viewName.textContent = view.name;
+  dom.viewTicks.replaceChildren(...views.map((_, i) => {
+    const tick = document.createElement('i');
+    if (i === view.index) tick.className = 'is-on';
+    return tick;
+  }));
+
+  const note = VIEW_NOTES[view.id] || '';
+  dom.viewNote.textContent = note;
+  dom.viewNote.hidden = !note;
+
+  // The arrows name where they go, not which way they point: "Next view" alone
+  // makes a reader press it to find out what is there.
+  dom.btnViewPrev.setAttribute('aria-label', `Previous view: ${prev.name}`);
+  dom.btnViewNext.setAttribute('aria-label', `Next view: ${next.name}`);
+
+  // Two quantities, two keys. The pressure key would be a lie over the
+  // absorption sheets — bronze and ultramarine are not on them — so the two
+  // swap rather than sharing a band.
+  const absorbing = view.id === 'absorption';
+  dom.legendPressure.hidden = absorbing;
+  dom.legendAbsorption.hidden = !absorbing;
+  if (absorbing) {
+    const band = current && (current.modeDamping || [])[state.selectedIndex];
+    dom.legendAbsorptionNote.textContent = band && band.bandHz
+      ? `absolute scale · α from the ${bandLabel(band.bandHz)} Hz band`
+      : 'absolute scale — never rescaled to the room';
+  }
+  // The sum is normalised where the single-mode views are not, so it says so
+  // rather than leaving the reader to assume the ±1 they know from the others.
+  // Both numbers it is scaled by are named: what ±1 means, and by how much the
+  // strike itself overshoots it.
+  const sum = view.id === 'sum' && stage ? stage.scrub() : null;
+  dom.legendNote.textContent = sum && sum.total
+    ? `±1 is the peak at t = 0, held for the whole scrub · exposed ${fixed(sum.gain, 1)}× for the `
+      + 'ring, so the strike clips'
+    : 'fixed scale — never rescaled to the field';
+
+  syncScrub(view);
+
+  dom.viewStatus.textContent =
+    `${view.name} view, ${view.index + 1} of ${views.length}. ${view.label}`;
+  dom.canvas.setAttribute('aria-label', `${view.name} view. ${canvasLabel} ${view.label}`);
+}
+
+/**
+ * The Sum view's scrub, and the one line that says what scrubbing has done. The
+ * count of surviving modes and the top frequency among them are the argument
+ * this view exists to make, in numbers the picture cannot state: scrub forward
+ * and both fall, the top one fastest. That is why bass is the part worth
+ * treating.
+ */
+function syncScrub(view) {
+  const showing = view.id === 'sum';
+  dom.scrub.hidden = !showing;
+  if (!showing || !stage) return;
+  const info = stage.scrub();
+  dom.scrubRange.value = String(Math.round(info.fraction * 1000));
+  if (!info.total) {
+    dom.scrubReadout.textContent = 'No modes to sum.';
+    dom.scrubRange.setAttribute('aria-valuetext', 'No modes to sum.');
+    return;
+  }
+  const ms = Math.round(info.tS * 1000);
+  // Short on screen, where it shares a row with the track; said in full to a
+  // screen reader, which has the room and cannot see the picture it describes.
+  dom.scrubReadout.textContent =
+    `t ${ms} ms · peak ${Math.round(info.peak * 100)}%`
+    + ` · ${info.alive} of ${info.total} modes ≥ 10%`
+    + (info.alive ? ` · top ${fixed(info.topHz, 0)} Hz` : '');
+  dom.scrubRange.setAttribute('aria-valuetext',
+    `${ms} milliseconds after the strike. `
+    + `The loudest point in the room is ${Math.round(info.peak * 100)} per cent of the strike. `
+    + (info.alive
+      ? `${info.alive} of ${info.total} modes are still above a tenth of their starting `
+        + `pressure, the highest of them at ${fixed(info.topHz, 0)} hertz.`
+      : `All ${info.total} modes have fallen below a tenth of their starting pressure.`));
+}
+
+dom.scrubRange.addEventListener('input', () => {
+  if (!stage) return;
+  stage.setScrub(Number(dom.scrubRange.value) / 1000);
+  syncScrub(stage.view());
+});
+
+function cycleView(step) {
+  if (!stage) return;
+  // The new view is rendered synchronously inside the stage, so this drops the
+  // canvas first and lets it come back up — the arrival, not a cross-fade of two
+  // frames, which would cost a second render of a scene nobody sees twice.
+  if (!isReduced()) {
+    dom.canvas.classList.add('is-viewshift');
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      dom.canvas.classList.remove('is-viewshift');
+    }));
+  }
+  if (step > 0) stage.nextView(); else stage.prevView();
+}
+
+dom.btnViewPrev.addEventListener('click', () => cycleView(-1));
+dom.btnViewNext.addEventListener('click', () => cycleView(1));
+
+// Arrow keys while the stage has focus. The listener is on the frame so it
+// catches the canvas and both arrows, whichever of them was tabbed to.
+dom.stageFrame.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  cycleView(event.key === 'ArrowRight' ? 1 : -1);
+});
 
 reduceMotion.addEventListener('change', () => {
   if (stage) stage.setReducedMotion(isReduced());
@@ -579,13 +912,65 @@ async function loadCatalog() {
 
 dom.btnCatalogRetry.addEventListener('click', () => { loadCatalog(); });
 
+/**
+ * Development aid, localhost only: a one-shot headless run cannot click the
+ * rotator, so the hash may name a view, a mode and a scrub position —
+ * `#view=absorption&mode=7`, `#view=sum&t=0.4`. Read once, after the first
+ * analysis, and never written back; the rotator remains the only way a reader
+ * changes a view. Same gate and same purpose as runDevFieldAssertion above.
+ */
+function applyDevHash() {
+  const local = ['localhost', '127.0.0.1', '::1', ''].includes(location.hostname);
+  if (!local || !stage || !current || !location.hash) return;
+  const q = new URLSearchParams(location.hash.slice(1));
+  const pick = Number(q.get('mode'));
+  if (Number.isInteger(pick) && pick >= 0 && pick < (current.modes || []).length) {
+    state.selectedIndex = pick;
+    readings.setSelected(pick);
+    applyMode();
+  }
+  const want = q.get('view');
+  if (want) {
+    const i = stage.views.findIndex((v) => v.id === want);
+    if (i >= 0) stage.setView(i);
+  }
+  const t = Number(q.get('t'));
+  if (Number.isFinite(t)) {
+    stage.setScrub(t);
+    syncScrub(stage.view());
+  }
+  // `#view=sum&bench=1` times what one scrub position actually costs. The Sum
+  // view's whole design rests on that number being small enough for a discrete
+  // update and far too large for a 60 fps loop, so it is measurable rather than
+  // asserted — and it has to be re-measured by anyone who changes the sum.
+  if (q.get('bench') && stage.view().id === 'sum') {
+    const cost = [];
+    const peak = [];
+    for (let k = 0; k <= 10; k++) {
+      stage.setScrub(k / 10);
+      const s = stage.scrub();
+      cost.push(s.costMs);
+      peak.push(s.peak);
+    }
+    stage.setScrub(Number.isFinite(t) ? t : 0);
+    syncScrub(stage.view());
+    const info = stage.scrub();
+    console.info(
+      `[dev] sum over ${info.total} modes, t = 0 … ${info.tMaxS.toFixed(3)} s\n`
+      + `  recompute ms: ${cost.map((v) => v.toFixed(2)).join(', ')}\n`
+      + `  peak |p|:     ${peak.map((v) => v.toFixed(4)).join(', ')}`);
+  }
+}
+
 async function boot() {
   if (stage) stage.setReducedMotion(isReduced());
   syncPlayButton();
+  syncView();
   rail.syncDimensionInputs();
   renderRail();
   await loadCatalog();
   await run();
+  applyDevHash();
 }
 
 boot();

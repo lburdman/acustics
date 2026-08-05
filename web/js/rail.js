@@ -15,10 +15,11 @@
 
 import { fixed, surfaceName } from './format.js';
 import {
-  WALLS, SURFACE_ORDER, HOSTABLE_SURFACES, DEFAULT_MATERIAL,
+  WALLS, SURFACE_ORDER, HOSTABLE_SURFACES, DEFAULT_MATERIAL, MIN_PANEL_M,
   wallWidth, areaFormula, clampAperture, clampSurfaces, clamp01,
   makeAperture, makeAbsorber, objectsOn, objectAreaM2, objectFraction,
-  surfaceKind, treatedFraction,
+  surfaceKind, treatedFraction, openFraction, openAreaM2,
+  surfaceSpans, moveAbsorber, resizeAbsorber, rehostAbsorber, coverageFraction,
 } from './state.js';
 
 const SNAP = [0, 25, 50, 75, 100];
@@ -111,8 +112,24 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
   dom.btnAddPhonoabsorbent.addEventListener('click', () => {
     const areas = lastAreas || {};
     const first = materialsFor('phonoabsorbent', null)[0];
-    addObject(makeAbsorber(state, areas, first ? first.id : ''));
+    const made = makeAbsorber(state, areas, first ? first.id : '');
+    // A panel now has to FIT somewhere, so it can be refused. Saying so beats
+    // adding one and letting it turn up shrunk to nothing.
+    if (!made) {
+      notice('Every surface is covered. Move or resize something, or make the '
+        + 'room bigger, before adding another phonoabsorbent.');
+      return;
+    }
+    notice('');
+    addObject(made);
   });
+
+  /** The one line under the Add buttons that says why a click did nothing. */
+  function notice(text) {
+    if (!dom.objectsNotice) return;
+    dom.objectsNotice.textContent = text;
+    dom.objectsNotice.hidden = !text;
+  }
 
   function revealSurface(surface) {
     const root = dom.surfaces.querySelector(`.surface[data-surface="${surface}"]`);
@@ -160,12 +177,18 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
     return byKind.length ? byKind : catalog.materials;
   }
 
-  /** A surface's own finish is anything but a door or a window leaf. */
+  /**
+   * A surface's own finish is anything but a door leaf, a window leaf, or the
+   * hole where one of them is not. `aperture` is excluded for a stronger reason
+   * than the other two: a wall finished in free space is not a finish at all,
+   * and offering it here would let a user delete a wall from a dropdown.
+   */
   function finishMaterials(kind) {
     if (!catalog) return [];
     const list = catalog.materials.filter((m) => {
       const category = m.category || 'structural';
-      return category !== 'door' && category !== 'window' && fitsSurface(m, kind);
+      return category !== 'door' && category !== 'window' && category !== 'aperture'
+        && fitsSurface(m, kind);
     });
     return list.length ? list : catalog.materials;
   }
@@ -313,6 +336,116 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
     ]);
   }
 
+  /**
+   * How far an opening is standing open, 0 to 100%.
+   *
+   * A fraction rather than a toggle, because a door is routinely ajar and the
+   * physics is linear in area: half a door open is half the door's area at
+   * α = 1 and half of it still a leaf. A toggle would force that case to be
+   * modelled as a second, smaller door, which is a worse lie than a slider.
+   *
+   * The readout is the open **area**, not just the percentage, because area is
+   * what the calculation actually consumes: 50% of a 1.24 m² door is the same
+   * 0.62 m² of free field however it was arrived at.
+   */
+  function openRow(o) {
+    const rangeId = `open-obj-${o.id}`;
+    const out = h('span', { class: 'value' });
+    const range = h('input', {
+      type: 'range', id: rangeId, min: '0', max: '100', step: '1',
+      value: String(Math.round(openFraction(o) * 100)),
+      oninput: (e) => {
+        let pct = parseFloat(e.target.value);
+        // Same snapping as every other fraction in this rail: shut, ajar, half,
+        // wide open are the positions people actually mean.
+        if (!shiftHeld) {
+          for (const s of SNAP) if (Math.abs(pct - s) <= 6) { pct = s; break; }
+        }
+        e.target.value = String(pct);
+        o.openFraction = pct / 100;
+        updateOpenReadout(o, e.target.closest('[data-object]'));
+        updateSurfaceValues(lastAreas);
+        onChange({});
+      },
+    });
+    return h('div', { class: 'coverage-row' }, [
+      h('label', { for: rangeId, text: 'Open' }), range, out,
+    ]);
+  }
+
+  /** The open slider's value, its accessible text, and the area it comes to. */
+  function updateOpenReadout(o, root) {
+    if (!root) return;
+    const range = root.querySelector(`#open-obj-${o.id}`);
+    if (!range) return;
+    const pct = Math.round(openFraction(o) * 100);
+    const open = openAreaM2(o);
+    range.value = String(pct);
+    range.setAttribute('aria-valuetext',
+      pct === 0 ? 'shut' : `${pct} per cent open, ${fixed(open, 2)} square metres`);
+    const out = range.parentNode.querySelector('.value');
+    if (out) out.textContent = pct === 0 ? 'Shut' : `${pct}%  ${fixed(open, 2)} m² open`;
+  }
+
+  /**
+   * What the two position controls are called on a given surface.
+   *
+   * A wall borrows the aperture's words, because it is the aperture's convention
+   * exactly: offsetM from the left edge, sillM up from the floor. A floor or a
+   * ceiling has neither a left edge in that sense nor a floor to measure from, so
+   * the two numbers are named after the axes they run along and the wall they
+   * start at — offsetM along Lx from the wall-B edge, sillM along Ly from the
+   * wall-A edge. Calling either of them a "sill" on a floor would be nonsense.
+   */
+  function positionLabels(surface) {
+    if (surface === 'FLOOR' || surface === 'CEILING') {
+      return {
+        u: 'Along Lx, from wall B', uText: 'metres from the wall B edge',
+        v: 'Along Ly, from wall A', vText: 'metres from the wall A edge',
+      };
+    }
+    return {
+      u: 'From the left', uText: 'metres from the left edge',
+      v: 'Height above the floor', vText: 'metres above the floor',
+    };
+  }
+
+  /** How far a panel can travel on one axis: the surface, less its own size. */
+  function travel(o, axis) {
+    const { spanU, spanV } = surfaceSpans(state.room, o.hostSurface);
+    return axis === 'u'
+      ? Math.max(0, spanU - o.widthM)
+      : Math.max(0, spanV - o.heightM);
+  }
+
+  /**
+   * Every panel's sliders and readouts, rewritten from state — the twin of
+   * updateApertureValues, and for the same reason: the range a position may take
+   * depends on the panel's own size and on the room, so both maxima have to be
+   * recomputed whenever either changes. The width and height INPUTS are left
+   * alone while they are being typed into, exactly as an aperture's are.
+   */
+  function updateAbsorberValues() {
+    for (const o of state.objects) {
+      if (o.category !== 'phonoabsorbent') continue;
+      const root = dom.surfaces.querySelector(`[data-object="${o.id}"]`);
+      if (!root) continue;
+      const labels = positionLabels(o.hostSurface);
+      for (const [axis, pos, text] of [['u', 'offsetM', labels.uText], ['v', 'sillM', labels.vText]]) {
+        const range = root.querySelector(`#abs-${o.id}-${axis}-pos`);
+        if (!range) continue;
+        const max = travel(o, axis);
+        range.max = String(Math.max(0.01, max));
+        // A panel that fills its surface on one axis has nowhere to go on it.
+        range.disabled = max <= 1e-6 || !!o.unplaced;
+        range.value = String(o[pos]);
+        range.setAttribute('aria-valuetext', `${fixed(o[pos], 2)} ${text}`);
+        const out = range.parentNode.querySelector('.value');
+        if (out) out.textContent = `${fixed(o[pos], 2)} m`;
+      }
+    }
+  }
+
   /** One object attached to this surface, with its type, its size and Remove. */
   function objectPatch(o, surface) {
     const idBase = `obj-${o.id}`;
@@ -354,11 +487,21 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
     });
 
     if (o.category === 'phonoabsorbent') {
+      const absId = `abs-${o.id}`;
       const hostSelect = h('select', {
         id: `host-${idBase}`,
         oninput: (e) => {
-          o.hostSurface = e.target.value;
-          o.coverage = Math.min(clamp01(o.coverage), Math.max(0, 1 - objectFraction(state, lastAreas || {}, o.hostSurface, o.id)));
+          const to = e.target.value;
+          if (to === o.hostSurface) return;
+          if (!rehostAbsorber(state, o, to)) {
+            // The panel is unchanged, so the select has to be put back: it is
+            // showing a surface the panel is not on.
+            e.target.value = o.hostSurface;
+            notice(`${surfaceName(to)} has no room for a panel that size. `
+              + 'Make it smaller, or free some of that surface first.');
+            return;
+          }
+          notice('');
           expanded.add(o.hostSurface);
           onStructureChange();
           revealSurface(o.hostSurface);
@@ -366,6 +509,55 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       }, HOSTABLE_SURFACES.map((s) => h('option', {
         value: s, selected: s === o.hostSurface, text: surfaceName(s),
       })));
+
+      // The panel's own size, in the same metres a door is measured in — this is
+      // what replaced the coverage slider. Coverage is still shown, under the
+      // title, but as a read-out derived from w · h and the host's area.
+      const panelSize = (axis, dim, label) => h('input', {
+        type: 'number', id: `${absId}-${axis}`, step: '0.01', min: String(MIN_PANEL_M),
+        value: o[dim].toFixed(2), inputmode: 'decimal',
+        oninput: (e) => {
+          const v = parseFloat(e.target.value);
+          if (!Number.isFinite(v) || v <= 0) return;
+          // Resizing re-clamps the position in the same call: a panel grown
+          // against the far edge slides back rather than hanging off it, and one
+          // grown into a door stops at the casing.
+          resizeAbsorber(state, o, axis, v);
+          updateAbsorberValues();
+          updateSurfaceValues(lastAreas);
+          onChange({});
+        },
+        // The box is left alone WHILE it is being typed into — rewriting on every
+        // keystroke turns "1." into "1.00" under the cursor — but on commit it is
+        // snapped back to what the model actually took. Ask for a 99 m panel and
+        // the box has to end up saying the width the wall could give you, not the
+        // one you asked for.
+        onchange: (e) => { e.target.value = o[dim].toFixed(2); },
+        'aria-label': label,
+      });
+
+      const labels = positionLabels(o.hostSurface);
+      const posSlider = (axis, dim, pos, label, valueText) => {
+        const out = h('span', { class: 'value', text: `${fixed(o[pos], 2)} m` });
+        const range = h('input', {
+          type: 'range', id: `${absId}-${axis}-pos`, min: '0', step: '0.01',
+          max: String(Math.max(0.01, travel(o, axis))),
+          value: String(o[pos]),
+          'aria-valuetext': `${fixed(o[pos], 2)} ${valueText}`,
+          oninput: (e) => {
+            // The slider proposes; moveAbsorber decides. Its own width and
+            // height are what the clamp is against, so the far edge stops at the
+            // surface edge or at whatever is in the way.
+            moveAbsorber(state, o, axis, parseFloat(e.target.value));
+            updateAbsorberValues();
+            onChange({});
+          },
+        });
+        return h('div', { class: 'aperture-slider' }, [
+          h('label', { for: `${absId}-${axis}-pos`, text: label }),
+          h('div', { class: 'slider-row' }, [range, out]),
+        ]);
+      };
 
       return h('div', { class: 'patch', 'data-patch': idBase, 'data-object': String(o.id) }, [
         title,
@@ -375,10 +567,26 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
         h('div', { class: 'aperture-cell' }, [
           h('label', { for: `mat-${idBase}`, text: 'Type' }), typeSelect,
         ]),
-        // The finish underneath yields to the panel, so what limits this slider
-        // is only the other objects already on the same surface.
-        coverageRow(`cov-${idBase}`, (pct) => { o.coverage = pct / 100; },
-          () => Math.max(0, 1 - objectFraction(state, lastAreas || {}, o.hostSurface, o.id))),
+        // Where a panel sits is the one thing on this page that looks like it
+        // ought to matter and does not. Said here, beside the controls that move
+        // it, rather than only in the note at the top of the section.
+        h('p', {
+          class: 'remainder',
+          text: 'Area is what is modelled — not where the panel sits. Real rooms '
+            + 'reward corner placement; this model cannot show that.',
+        }),
+        h('div', { class: 'aperture-grid' }, [
+          h('div', { class: 'aperture-cell' }, [
+            h('label', { for: `${absId}-u`, text: 'Width (m)' }),
+            panelSize('u', 'widthM', 'Panel width in metres'),
+          ]),
+          h('div', { class: 'aperture-cell' }, [
+            h('label', { for: `${absId}-v`, text: 'Height (m)' }),
+            panelSize('v', 'heightM', 'Panel height in metres'),
+          ]),
+        ]),
+        posSlider('u', 'widthM', 'offsetM', labels.u, labels.uText),
+        posSlider('v', 'heightM', 'sillM', labels.v, labels.vText),
         remove,
       ]);
     }
@@ -452,6 +660,15 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       h('div', { class: 'aperture-cell' }, [
         h('label', { for: `mat-${idBase}`, text: 'Type' }), typeSelect,
       ]),
+      openRow(o),
+      // The honest limits of what the two controls above actually do. Position
+      // is drawn and not modelled, and neither is which way a leaf swings or
+      // where it ends up once it has swung: only the open area reaches the
+      // calculation, where it counts as free field, α = 1 in every band.
+      h('p', {
+        class: 'remainder',
+        text: 'Open area is what is modelled — not the swing, not the position.',
+      }),
       h('div', { class: 'aperture-grid' }, [
         h('div', { class: 'aperture-cell' }, [
           h('label', { for: `${apId}-wall`, text: 'Wall' }), wallSelect,
@@ -499,6 +716,8 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       for (const opt of root.querySelectorAll(`#ap-${o.id}-wall option`)) {
         opt.textContent = `${opt.value.slice(-1)} — spans the ${fixed(wallWidth(state.room, opt.value), 2)} m side`;
       }
+      // The open area is a fraction of w·h, so resizing the opening moves it.
+      updateOpenReadout(o, root);
     }
   }
 
@@ -546,15 +765,17 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
         if (!o) continue;
         const own = objectAreaM2(o, areaM2);
         if (o.category === 'phonoabsorbent') {
-          const pct = Math.round(clamp01(o.coverage ?? 0) * 100);
-          range.value = String(pct);
-          range.setAttribute('aria-valuetext', `${fixed(own, 2)} square metres of ${fixed(areaM2, 2)}`);
-          valueOut.textContent = `${pct}%  ${fixed(own, 2)} m²`;
-          node.querySelector('.patch-title').textContent =
-            `Phonoabsorbent · ${fixed(own, 2)} m²`;
+          // Coverage lives here now: a percentage of the host surface, computed
+          // from the panel's size rather than stored as the size. Same number the
+          // slider used to set, arrived at from the other direction.
+          const pct = Math.round(coverageFraction(o, areaM2) * 100);
+          node.querySelector('.patch-title').textContent = o.unplaced
+            ? `Phonoabsorbent · ${fixed(o.widthM, 2)} × ${fixed(o.heightM, 2)} m · nowhere to put it`
+            : `Phonoabsorbent · ${fixed(o.widthM, 2)} × ${fixed(o.heightM, 2)} m · ${fixed(own, 2)} m² · ${pct}% of the surface`;
         } else {
           node.querySelector('.patch-title').textContent =
             `${CATEGORY_NOUN[o.category]} · ${fixed(o.widthM, 2)} × ${fixed(o.heightM, 2)} m · ${fixed(own, 2)} m²`;
+          updateOpenReadout(o, node);
         }
       }
 
@@ -615,6 +836,7 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       dom.objectsEmpty.hidden = state.objects.length > 0;
       renderSurfaces(areas);
       updateApertureValues();
+      updateAbsorberValues();
     },
     syncDimensionInputs() {
       dom.inLx.value = state.room.lx.toFixed(2);

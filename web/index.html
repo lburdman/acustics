@@ -50,8 +50,43 @@
       <div class="stage">
 
         <div class="stage-frame">
-          <canvas id="stage-canvas" role="img"
+          <canvas id="stage-canvas" role="img" tabindex="0"
+                  aria-keyshortcuts="ArrowLeft ArrowRight"
                   aria-label="The room, waiting for its first analysis."></canvas>
+
+          <!-- The view rotator, in the top-right of the frame. Every wall letter
+               sits in the LOWER half: the room is framed to its bounding sphere
+               with a 12% margin and the letters stand clear of the footprint on
+               the floor plane, so the top corners are the only part of the frame
+               nothing is ever drawn in. The mode readout is outside the frame
+               entirely, below it. -->
+          <div class="viewswitch" role="group" aria-label="Stage view">
+            <button type="button" class="viewswitch-arrow" id="btn-view-prev"
+                    aria-label="Previous view">&lsaquo;</button>
+            <span class="viewswitch-face">
+              <span class="viewswitch-name mono" id="view-name">Room</span>
+              <span class="viewswitch-ticks" id="view-ticks" aria-hidden="true"></span>
+            </span>
+            <button type="button" class="viewswitch-arrow" id="btn-view-next"
+                    aria-label="Next view">&rsaquo;</button>
+          </div>
+          <!-- Absolutely positioned, so a view that needs a word to be read gets
+               one without the sticky stage growing a row for it. -->
+          <p class="viewswitch-note mono" id="view-note" aria-hidden="true" hidden></p>
+          <p class="sr-only" id="view-status" role="status" aria-live="polite"></p>
+
+          <!-- The Sum view's time scrub. It sits in the frame rather than in the
+               layout for the same reason the note above does: the sticky stage's
+               height is budgeted to the pixel at 1180px and cannot grow a row
+               for a control only one of five views uses. Placed before the error
+               card so the card paints over it — a stale picture has nothing
+               worth scrubbing. -->
+          <div class="scrub" id="scrub" hidden>
+            <label for="scrub-range" class="scrub-label mono">Time after the strike</label>
+            <input type="range" id="scrub-range" min="0" max="1000" value="0" step="1"
+                   aria-describedby="scrub-readout">
+            <p class="scrub-readout mono" id="scrub-readout" role="status" aria-live="off"></p>
+          </div>
 
           <div class="stage-fallback" id="stage-fallback" hidden>
             <svg viewBox="0 0 240 160" aria-hidden="true" class="iso">
@@ -71,26 +106,53 @@
           </div>
         </div>
 
-        <div class="legend">
+        <!-- The sentence that explains the key sits inside the key, so the two
+             share one band instead of stacking into two. As its own row it cost
+             the room ~45px of height at every desktop size. -->
+        <div class="legend" id="legend-pressure">
           <span class="legend-end mono">&minus;1</span>
           <span class="legend-ramp" aria-hidden="true"></span>
           <span class="legend-end mono">+1</span>
-          <span class="legend-note">fixed scale &mdash; never rescaled to the field</span>
-        </div>
-        <p class="legend-words">
-          Bronze is positive pressure, compression. Ultramarine is negative
-          pressure, rarefaction. The page&#8217;s own colour is zero.
-        </p>
-
-        <div class="readout" id="mode-readout">
-          <p class="readout-line mono" id="readout-mode">&mdash;</p>
-          <p class="readout-line mono" id="readout-damping">&mdash;</p>
+          <span class="legend-note" id="legend-note">fixed scale &mdash; never rescaled to the field</span>
+          <p class="legend-words" id="legend-words">
+            Bronze is positive pressure, compression. Ultramarine is negative
+            pressure, rarefaction. The page&#8217;s own colour is zero.
+          </p>
         </div>
 
-        <div class="stage-actions">
-          <button type="button" class="button" id="btn-play">Pause</button>
-          <button type="button" class="button" id="btn-strike">Strike again</button>
-          <button type="button" class="button" id="btn-reset-view">Reset view</button>
+        <!-- The Absorption view's own key. A second quantity needs a second
+             scale, and sharing the pressure ramp would put two meanings on one
+             pair of hues. The stops are the real transfer function, not a smooth
+             gradient: the ramp is cube-root, so 0.01 is already a fifth of the
+             way along it. -->
+        <div class="legend" id="legend-absorption" hidden>
+          <span class="legend-end mono">0</span>
+          <span class="legend-ramp legend-ramp-absorption" aria-hidden="true"></span>
+          <span class="legend-end mono">1</span>
+          <span class="legend-note" id="legend-absorption-note">absolute scale &mdash; never rescaled to the room</span>
+          <p class="legend-words">
+            Ink is absorbed power per unit area, &alpha;&thinsp;&middot;&thinsp;|&psi;|&sup2;,
+            on a fixed 0&ndash;1 scale. 1 is a perfect absorber standing at a pressure
+            antinode &mdash; an open aperture in a corner. The ramp is cube&#8209;root,
+            so bare structure at &alpha;&nbsp;0.01 still shows. The page&#8217;s own
+            colour is a patch absorbing nothing.
+          </p>
+        </div>
+
+        <!-- The selected mode and the controls that act on it share one row at
+             desktop widths: two stacked full-width bands cost the room 56px of
+             height it can be drawn in. -->
+        <div class="stage-foot">
+          <div class="readout" id="mode-readout">
+            <p class="readout-line mono" id="readout-mode">&mdash;</p>
+            <p class="readout-line mono" id="readout-damping">&mdash;</p>
+          </div>
+
+          <div class="stage-actions">
+            <button type="button" class="button" id="btn-play">Pause</button>
+            <button type="button" class="button" id="btn-strike">Strike again</button>
+            <button type="button" class="button" id="btn-reset-view">Reset view</button>
+          </div>
         </div>
 
         <figure class="ruler" id="decay-ruler" hidden>
@@ -105,7 +167,10 @@
 
       <section class="block" aria-labelledby="geometry-heading">
         <p class="eyebrow mono">GEOMETRY &middot; exact</p>
-        <h1 id="geometry-heading">See what<br>your room<br>does to sound.</h1>
+        <!-- No forced breaks: the display face is condensed enough to set this
+             in two lines at desktop and three on a phone, and the hard breaks
+             cost four lines and ~400px of the first screen at 1600px. -->
+        <h1 id="geometry-heading">See what your room does to sound.</h1>
         <p class="lead">
           Enter the dimensions, choose what the surfaces are made of, and watch
           the room&#8217;s own resonances build and die. Everything here is
@@ -165,13 +230,36 @@
           <button type="button" class="button" id="btn-add-window">+ Add a window</button>
           <button type="button" class="button" id="btn-add-phonoabsorbent">+ Add a phonoabsorbent</button>
         </div>
+        <p class="note" id="objects-notice" hidden></p>
         <div class="errorcard" id="aperture-error" hidden></div>
-        <p class="note">
-          Every object opens in the panel of the surface it belongs to, under
-          Surfaces below. Position is drawn, not modelled: absorption depends on
-          an object&#8217;s area, not on where it sits &mdash; so a
-          phonoabsorbent has an area and no position at all.
-        </p>
+        <div class="note-stack">
+          <p class="note">
+            Every object opens in the panel of the surface it belongs to, under
+            Surfaces below. All three are sized the same way &mdash; width and
+            height in metres &mdash; and all three can be moved around the
+            surface they sit on. Size is what is modelled. Position is only
+            drawn.
+          </p>
+          <p class="note">
+            For a door or a window that is honest twice over. Open area is what
+            is modelled &mdash; not the swing, not the position &mdash; because
+            an opening really does absorb by its area alone, whatever it faces
+            and however it is hung.
+          </p>
+          <p class="note">
+            For a phonoabsorbent it is a <em>simplification</em>, and worth
+            knowing before you trust it. Absorption reaches these numbers
+            through one room-wide reverberation time, so a panel counts its
+            square metres and nothing else: drag it into a corner and not one
+            figure on this page will move. A real room does not work that way.
+            How much a panel absorbs depends on the pressure where it sits
+            &mdash; the same panel does far more at a pressure peak than at a
+            node &mdash; and a corner is a peak for every mode at once, which is
+            exactly why real bass traps go in corners. This model does not
+            capture that. Use the panels to plan how much treatment a room
+            needs, not where to hang it.
+          </p>
+        </div>
       </section>
 
       <section class="block" aria-labelledby="absorption-heading">
@@ -182,15 +270,19 @@
           <p id="catalog-error-body"></p>
           <button type="button" class="text-button" id="btn-catalog-retry">Try again</button>
         </div>
-        <div id="surfaces"></div>
+        <div class="surfaces" id="surfaces"></div>
         <div class="errorcard" id="assignment-error" hidden></div>
       </section>
 
     </div>
-  </div>
 
-  <!-- ── Modal zone ──────────────────────────────────────────────────────── -->
-  <section class="zone" id="zone-modal" aria-labelledby="modal-heading">
+  <!-- ── Modal zone ────────────────────────────────────────────────────────
+       Inside the workbench, in the same column as the rail. Picking a mode in
+       this list is what the room on the left draws, so the two have to be on
+       screen together; as a separate full-width band below the workbench the
+       list could only be reached after the room had scrolled away. Reading
+       order is unchanged: geometry, surfaces, then what resonates. -->
+  <section class="zone zone-inline" id="zone-modal" aria-labelledby="modal-heading">
     <p class="eyebrow mono" id="modal-eyebrow">MODAL MODEL</p>
     <h2 id="modal-heading">What resonates</h2>
     <p class="census" id="census">&mdash;</p>
@@ -221,20 +313,25 @@
              role="img" aria-labelledby="curve-title curve-desc">
           <title id="curve-title">Modal response curve</title>
           <desc id="curve-desc">Relative level in decibels against frequency on a
-            logarithmic axis. Every peak and its width is listed in the mode table
-            beside this chart.</desc>
+            logarithmic axis, with 0 dB the tallest peak this room has untreated.
+            Every peak and its width is listed in the mode table beside this
+            chart.</desc>
         </svg>
         <p class="note" id="curve-note">
           Peak width &Delta;f = 2.2 / RT60 in that band. Absorb the bass and the
-          peaks widen and merge; the frequencies themselves never move. The
-          decibel axis is relative to this room untreated: it is re-derived
-          whenever the room or the modal ceiling changes, and never re-zeroed by
-          treatment alone, so read the shape rather than the height.
+          peaks widen and drop together &mdash; a peak falls as 1/&Delta;f&sup2;,
+          so twice the bandwidth is 6 dB quieter &mdash; while the frequencies
+          themselves never move. The decibel axis is relative to this room
+          untreated, 0 dB being its tallest peak: it is re-derived whenever the
+          room or the modal ceiling changes, and never re-zeroed by treatment
+          alone, so the height means as much as the shape.
         </p>
         <p class="note ghost-key" id="ghost-key"><span class="ghost-swatch" aria-hidden="true"></span> <span id="ghost-key-text">Untreated, for comparison.</span></p>
       </div>
     </div>
   </section>
+
+  </div><!-- /.workbench -->
 
   <!-- ── The Schroeder band ──────────────────────────────────────────────── -->
   <div class="schroeder" id="schroeder">

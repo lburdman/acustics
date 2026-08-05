@@ -201,6 +201,149 @@ body {
 
 .stage-frame.is-loading #stage-canvas { opacity: .35; }
 
+/* A view arrives rather than cutting in: JS drops the canvas to .3 with no
+   transition, then removes the class and this brings it back. Two gates on the
+   motion preference — the handler doesn't run under it, and the transition is
+   removed below in case it ever does. */
+#stage-canvas { transition: opacity 180ms var(--ease); }
+#stage-canvas.is-viewshift { opacity: .3; transition: none; }
+
+/* ── View rotator ───────────────────────────────────────────────────────── */
+
+/* Three plaster chips spread across the top of the frame: the back arrow at the
+   left edge, the forward arrow at the right edge, and the view's name with a
+   tick per view between them.
+   The arrows are separated on purpose. They move you left and right along a list
+   of three, so the control should be read the way it is used — reach left to go
+   left. Joined into one pill either side of the name they were two glyphs 20px
+   apart, which is a widget to be decoded rather than a direction to be taken.
+   Separation costs cohesion, so the three chips share one material — plaster,
+   a graphite hairline, the page's one elevation — and that is the whole of the
+   connective tissue. A rule drawn between them was tried and cut: a horizontal
+   line across the top of a picture of a room reads as geometry, and this page
+   cannot afford a line that might be mistaken for part of the drawing.
+   The ticks are the same device the mode list uses in its gutter — a shape that
+   counts, not an ornament — and they say how many views there are without
+   spending a word.
+   The strip spans the frame, so it must not swallow the drags that orbit the
+   room: the strip itself takes no pointer events and each chip takes its own. */
+.viewswitch {
+  position: absolute; top: var(--s2); left: var(--s2); right: var(--s2); z-index: 2;
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: var(--s2);
+  pointer-events: none;
+}
+.viewswitch > * { pointer-events: auto; }
+
+.viewswitch-arrow {
+  flex: none; min-width: 44px; min-height: 44px;
+  font: 400 20px/1 var(--sans);
+  color: var(--graphite);
+  background: var(--plaster);
+  border: 1px solid var(--graphite-24); border-radius: var(--r-control);
+  box-shadow: var(--elev);
+  cursor: pointer; padding: 0;
+}
+.viewswitch-arrow:hover { color: var(--bronze); }
+.viewswitch-arrow:focus-visible { outline-offset: 2px; }
+
+.viewswitch-face {
+  flex: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 0 var(--s3); min-width: 72px; min-height: 44px;
+  background: var(--plaster);
+  border: 1px solid var(--graphite-24); border-radius: var(--r-control);
+  box-shadow: var(--elev);
+}
+.viewswitch-name {
+  font-size: var(--t-eyebrow); font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase; line-height: 1;
+}
+.viewswitch-ticks { display: flex; gap: 3px; }
+.viewswitch-ticks i { width: 7px; height: 2px; background: var(--graphite-24); }
+.viewswitch-ticks i.is-on { background: var(--graphite); }
+
+/* Five views, and one of them is called Absorption. Measured in a 200px frame:
+   two 44px arrows, their gaps and the frame's own insets leave 48px for the
+   name chip, which holds ROOM, PLAN, FIELD and SUM and does not hold a
+   ten-letter word — the row fits down to 230px and clips the forward arrow
+   below it. Neither shortening the name nor shrinking the arrows is acceptable:
+   the name is what the chip is FOR, and 44px is the touch target.
+   So below that width the chip wraps to its own line and the two arrows keep
+   the ends of the strip, where they were. It applies to every view rather than
+   only the long one, because a rotator that changes shape as you rotate through
+   it is worse than one that is two rows tall on a very narrow phone. The band
+   it wraps into is empty at every width — that is the whole premise of putting
+   the rotator there — and the note that would have shared it is already gone
+   below 760px. */
+@media (max-width: 229px) {
+  .viewswitch { flex-wrap: wrap; }
+  .viewswitch-face {
+    order: 3; flex: 0 1 100%; max-width: max-content;
+    margin: var(--s2) auto 0;
+  }
+}
+
+/* Sits under the forward arrow, over the empty top band of the frame, and never
+   in the layout — the sticky stage's height is budgeted to the pixel in the
+   1180px breakpoint below and cannot afford another row.
+   Held to 28ch rather than 40 so it stays in the right-hand third: the plan view
+   puts wall C's letter on the frame's centre line, and a wider note would reach
+   across and clip it. */
+.viewswitch-note {
+  position: absolute; top: calc(44px + var(--s2) + 6px); right: var(--s2); z-index: 1;
+  margin: 0; max-width: 28ch; text-align: right;
+  font-size: var(--t-micro); line-height: 1.35; color: var(--graphite-72);
+  pointer-events: none;
+}
+
+/* ── The Sum view's time scrub ───────────────────────────────────────────── */
+
+/* One plaster chip along the bottom of the frame, in the same material as the
+   rotator's three: this is the second control that lives over the picture and
+   the two should read as one family. It spans the frame rather than sitting in a
+   corner because a scrub is a distance, and a short track for a range that
+   matters is a fiddly one.
+   The strip takes pointer events (unlike the rotator's) because the whole width
+   of it is the control, and the room is never orbited from the bottom 44px. */
+.scrub {
+  position: absolute; left: var(--s2); right: var(--s2); bottom: var(--s2); z-index: 2;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--plaster);
+  border: 1px solid var(--graphite-24); border-radius: var(--r-control);
+  box-shadow: var(--elev);
+}
+.scrub-label {
+  flex: none;
+  font-size: var(--t-eyebrow); font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase; line-height: 1;
+  color: var(--graphite-72);
+}
+/* The track keeps a 120px floor so it never shrinks to a control nobody can aim
+   at; the readout takes whatever is left of the row and drops to a line of its
+   own only when less than 30ch of it remains. That is the same rule the legend
+   below the frame already uses for its own key and sentence, so the two bands
+   wrap the same way instead of each having a breakpoint of its own. */
+#scrub-range {
+  flex: 1 1 120px; min-width: 0; height: 24px; margin: 0;
+  accent-color: var(--graphite);
+  background: none;
+}
+.scrub-readout {
+  flex: 1 1 30ch; margin: 0; text-align: right;
+  font-size: var(--t-micro); color: var(--graphite-72);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Below ~560px the label and the readout cannot both stand beside the track, and
+   the track is the part that has to stay long. The label goes first: the
+   readout starts with the time, so it says what the label would have. */
+@media (max-width: 560px) {
+  .scrub-label { display: none; }
+  .scrub-readout { text-align: left; }
+}
+
 .stage-fallback {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -213,24 +356,51 @@ body {
 
 /* ── Legend and readout ─────────────────────────────────────────────────── */
 
-.legend { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+/* The pressure key and the sentence that explains it are one band. The sentence
+   takes whatever width is left on the key's row and drops to a line of its own
+   only when less than 40ch of that is left — which is what happens on a phone,
+   where the stack is the right answer anyway. */
+.legend { display: flex; align-items: center; gap: var(--s2) var(--s4); flex-wrap: wrap; }
 .legend-end { font-size: var(--t-micro); }
 .legend-ramp {
   flex: 0 1 200px; height: 10px; border: 1px solid var(--graphite-24);
   background: linear-gradient(90deg, var(--ultramarine), var(--limewash), var(--bronze));
 }
+/* The absorption ramp, drawn as the transfer function it is rather than as a
+   linear fade. Stops are the fixed cube-root mapping evaluated at a = 0.05, 0.1,
+   0.2, 0.4, 0.6 and 0.8, interpolated between limewash and graphite — the same
+   two ends and the same exponent the sheets themselves use, so the key and the
+   picture cannot disagree. The steep start is what keeps bare structure visible:
+   a fifth of the ramp is spent on the first hundredth of the scale. */
+.legend-ramp-absorption {
+  background: linear-gradient(90deg,
+    #D7DEDA 0%, #909795 5%, #7E8583 10%, #676D6C 20%,
+    #495050 40%, #353B3C 60%, #252B2C 80%, #171D1E 100%);
+}
+
 .legend-note, .legend-words {
   font-size: var(--t-micro); color: var(--graphite-72); margin: 0;
 }
-.legend-words { max-width: 62ch; line-height: 1.45; }
+.legend-words { flex: 1 1 40ch; max-width: 62ch; line-height: 1.45; }
 
-.readout { display: flex; flex-direction: column; gap: 2px; }
+/* The readout names the mode; the buttons act on it. They wrap to two rows on a
+   phone and sit on one row from 760px up, where the horizontal space exists and
+   the height belongs to the room instead. */
+.stage-foot {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s3) var(--s5);
+}
+
+/* The 380px basis is the width the damping line needs to stay on two lines. Below
+   it the row wraps rather than breaking a value away from its label. */
+.readout { display: flex; flex-direction: column; gap: 2px; flex: 1 1 380px; min-width: 0; }
 .readout-line { margin: 0; font-size: var(--t-num); letter-spacing: .01em; }
 #readout-mode { font-weight: 500; }
 #readout-damping { color: var(--graphite-72); }
 .readout-line .dagger { color: var(--bronze); font-weight: 600; }
 
 .stage-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.stage-foot > .stage-actions { flex: 0 0 auto; }
 
 .ruler { margin: 0; display: flex; flex-direction: column; gap: var(--s1); }
 .ruler figcaption { font-size: var(--t-micro); color: var(--graphite-72); }
@@ -274,6 +444,9 @@ h1 {
   font-family: var(--display); font-weight: 800;
   font-size: clamp(52px, 8.5vw, 116px); line-height: .86;
   letter-spacing: -.015em; text-transform: uppercase;
+  /* Replaces the hard <br>s: the browser evens the lines out at whatever width
+     the column happens to be, instead of one break serving one window size. */
+  text-wrap: balance;
 }
 
 h2 {
@@ -298,10 +471,17 @@ h3 { margin: 0; font: 600 var(--t-h3)/1.3 var(--sans); }
   color: var(--graphite-72); max-width: 62ch;
 }
 .empty { margin: 0; font-size: var(--t-small); color: var(--graphite-72); max-width: 62ch; }
+/* Several paragraphs that are one note: what is modelled, why that is honest for
+   an opening, and why it is a simplification for a panel. Set closer to each
+   other than to the controls above them, so they read as one argument. */
+.note-stack { display: flex; flex-direction: column; gap: var(--s3); }
 
-.fields { display: flex; flex-direction: column; gap: var(--s4); }
+/* One column on a phone, two from 760px up (see the breakpoint below). Four
+   full-width dimension stacks are 500px of rail before the first object or
+   surface can be reached. */
+.fields { display: grid; grid-template-columns: 1fr; gap: var(--s4); align-items: start; }
 
-.field { display: flex; flex-direction: column; gap: var(--s2); }
+.field { display: flex; flex-direction: column; gap: var(--s1); }
 .field > label { font-size: var(--t-small); font-weight: 500; }
 .field-row { display: flex; align-items: center; gap: var(--s2); }
 
@@ -382,6 +562,13 @@ select[disabled] { color: var(--graphite-24); }
    the name, the area and what is applied while it is closed — a collapsed row
    that says nothing costs the reader a click to learn there was nothing to
    learn. */
+/* One column on a phone, two from 760px up (see the breakpoint below), where
+   the pairing is the point: the surfaces arrive floor-then-ceiling and wall-by
+   -facing-wall, so a two-column row is exactly one opposite pair — the pairs
+   that make the axial modes. Eight stacked rows put 574px of rail between the
+   dimensions and the mode list for no reading benefit. */
+.surfaces { display: grid; grid-template-columns: 1fr; align-items: start; }
+
 .surface { border-top: 1px solid var(--graphite-12); }
 /* The flex row is a child of <summary> rather than <summary> itself: setting
    `display` on a summary element stops it toggling in Safari. */
@@ -472,9 +659,12 @@ select[disabled] { color: var(--graphite-24); }
 
 /* ── Mode list ──────────────────────────────────────────────────────────── */
 
+/* The five data columns share the surplus equally. Giving it all to Hz, as a
+   single 1fr did, opened one 300px hole between a mode's frequency and its type
+   as soon as the panel got wide. */
 .modelist-head, .mode-row {
   display: grid;
-  grid-template-columns: 12px 62px 1fr 82px 56px 56px 62px;
+  grid-template-columns: 12px 62px repeat(5, minmax(74px, 1fr));
   gap: var(--s2); align-items: center;
   font-size: var(--t-micro);
 }
@@ -633,20 +823,90 @@ select[disabled] { color: var(--graphite-24); }
 /* ── Breakpoints ────────────────────────────────────────────────────────── */
 
 @media (min-width: 760px) {
-  .stage-frame { height: 55vh; }
+  /* 55vh left the room in a band a third of it empty on a tall window, because
+     a fraction of the viewport ignores what the rest of the stage actually
+     spends. The second term claims everything the window has left instead: the
+     340px it holds back is the 56px header plus the widest the caption and the
+     readout below the room ever get, which is what keeps the whole sticky stage
+     inside the viewport. `max` so a short window keeps the 55vh it had. */
+  .stage-frame { height: max(55vh, calc(100vh - 340px)); }
   .modelist { max-height: 520px; }
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s5); }
+  .surfaces { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s5); }
 }
 
 @media (min-width: 1180px) {
-  .workbench { grid-template-columns: 58% 42%; align-items: start; }
+  /* Two columns, near enough to equal. The room is framed to its bounding
+     sphere, so its drawn size tracks min(pane width, pane height): a pane much
+     wider than it is tall buys empty side bands, not a bigger room. Half of the
+     1600px workbench is roughly as wide as the pane is tall at ordinary window
+     heights, and the width that used to be wasted goes to the rail. */
+  /* The rows are declared rather than implicit so `grid-row: 1 / -1` below has
+     an explicit end line to reach for. */
+  .workbench {
+    /* The stage column is sized to the height its pane will have, not to a
+       fraction of the window. The room is framed to its bounding sphere, so the
+       drawn room tracks min(pane width, pane height): width beyond the pane's
+       own height is not a larger room, it is empty ground beside one. Sizing
+       the column off the height spends every surplus pixel on the rail instead.
+
+       --stage-chrome is what the pane spends on everything that is not the
+       room: 28px of its own padding, three 8px gaps, the 52px pressure key and
+       the 49px mode readout. 100vh minus the header minus that is the height
+       the room gets, and the column adds its horizontal padding back so the
+       frame itself comes out square. The upper bound stops a short, wide window
+       from handing the room width it cannot use — 52vw up to 1600px, then 55%
+       of the workbench, which is where the room stops growing anyway because
+       the workbench itself stops. The lower bound keeps a tall, narrow window
+       from squeezing the room to nothing. */
+    --stage-chrome: 150px;
+    grid-template-columns:
+      minmax(0, clamp(400px,
+                      calc(100vh - 56px - var(--stage-chrome) + var(--s5) * 2),
+                      min(52vw, 880px)))
+      minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  /* The stage column spans both rows so the sticky room travels the whole
+     column — the rail and the mode list scroll past a room that stays put.
+     Stretch is load-bearing: with `align-items: start` the column was only as
+     tall as the stage itself, sticky had no distance to travel, and the room
+     left the screen on the first scroll. */
+  .stage-col { grid-row: 1 / -1; }
+  .rail { grid-column: 2; grid-row: 1; }
+  .workbench .zone-inline { grid-column: 2; grid-row: 2; }
+
   .stage {
     top: 56px; height: calc(100vh - 56px);
+    padding: var(--s3) var(--s5) var(--s4); gap: var(--s2);
     border-bottom: 0; border-right: 1px solid var(--graphite-12);
   }
   .stage-frame { flex: 1; height: auto; min-height: 0; }
-  .rail { max-width: 560px; padding-top: var(--s7); }
-  .modal-grid { grid-template-columns: minmax(340px, 40%) 1fr; }
+
+  .rail { max-width: none; padding-top: var(--s7); padding-bottom: var(--s6); }
+  /* The mode list is a continuation of the rail, not a new full-width band, so
+     it keeps the rail's gutters instead of the zone's. */
+  .workbench .zone-inline {
+    max-width: none; padding: 0 var(--s5) var(--s8); gap: var(--s5);
+  }
+  /* Half the workbench is about as wide as the curve's own 800-unit viewBox, so
+     the list sits above the chart rather than beside it at 380px. */
+  .workbench .modal-grid { grid-template-columns: 1fr; }
+
+  /* Two lines instead of four. The hero is still the loudest thing on the page,
+     it just stops being the only thing on the first screen. */
+  h1 { font-size: clamp(56px, 4.4vw, 76px); }
+
   .zone, .schroeder, .footer { padding-left: var(--s8); padding-right: var(--s8); }
+}
+
+/* Under reduced motion the decay ruler stands in for the animation, so the
+   caption under the room is 75px taller than the moving page ever draws it.
+   The column gives back exactly that much: the frame stays square instead of
+   growing a side band, and the 75px goes to the rail. */
+@media (min-width: 1180px) and (prefers-reduced-motion: reduce) {
+  .workbench { --stage-chrome: 200px; }
 }
 
 /* Below 760px the seven-column band table cannot be read, so it transposes to
@@ -670,6 +930,10 @@ select[disabled] { color: var(--graphite-24); }
   .stage { padding: var(--s3) var(--s4) var(--s4); }
   .bigreadings { gap: var(--s5) var(--s6); }
   .vs { gap: var(--s5); font-size: var(--t-num-lg); }
+  /* At this width the note would wrap across the room it is describing. The
+     view's name stays on the switch and the whole sentence stays on the
+     canvas's own accessible name, so nothing is lost but the duplicate. */
+  .viewswitch-note { display: none; }
 }
 
 /* ── Reduced motion ─────────────────────────────────────────────────────── */
@@ -679,4 +943,6 @@ select[disabled] { color: var(--graphite-24); }
   /* The chevron still turns to say which way the accordion is; it just stops
      taking time over it. */
   .surface-marker { transition: none; }
+  /* A view still changes; it just changes at once. */
+  #stage-canvas, #stage-canvas.is-viewshift { transition: none; opacity: 1; }
 }

@@ -10,11 +10,38 @@
 // nothing else; the eigenfrequencies come from the dimensions and c alone. A
 // curve that slid its peaks sideways when a material changed would be showing
 // something that does not happen.
+//
+// What absorption does move is peak HEIGHT. A damped mode is both broader and
+// lower, its peak falling as 1/Δf², and rawCurve below derives that from Δf
+// rather than asserting it. That is the one thing this chart exists to show, so
+// the derivation is written out there in full.
 
 const SAMPLES = 480;
+
+// The axis. HEADROOM_DB is the room kept above the untreated room's tallest
+// peak, so that peak lands at DB_TOP − HEADROOM_DB — which these values put
+// exactly on 0 dB, the one gridline already drawn differently from the rest.
+// "0 dB is the loudest peak this room has untreated" is a reading a user can
+// hold; "+6 dB for no stated reason" was not.
+//
+// The window is wide because the response now moves vertically, and it was
+// sized by measurement rather than by taste. Swept against the live core over
+// rooms from 0.5 m to 12 m a side, ceilings from 40 to 800 Hz, and treatments
+// from bare to mineralwool_panel_100 on all six surfaces, the deepest point any
+// curve reached was −51.8 dB and the highest was +7.4 dB. Both extremes are
+// pathological rooms and neither is unreachable: the floor comes from perfect
+// cubes, where three degenerate axial modes stack into one peak about 5 dB
+// taller than the anchor a non-cube would give, and the ceiling from removing
+// absorption rather than adding it — a glazed room swapped off its default
+// glass_single onto the far less absorptive glass_double.
+//
+// The window is deliberately fixed rather than fitted to the pair on screen. An
+// axis that rescaled itself per analysis would keep the curve looking the same
+// size whatever the user did to the room, which is the one thing this chart
+// must not do.
 const DB_TOP = 12;
-const DB_BOTTOM = -24;
-const HEADROOM_DB = 6;   // axis room kept above the untreated room's tallest peak
+const DB_BOTTOM = -54;
+const HEADROOM_DB = 12;
 const LABEL_GAP_PX = 104; // minimum horizontal separation between peak labels
 const FLAG_ZONE_PX = 250; // right-edge strip the off-chart Schroeder flag occupies
 const PAD = { left: 46, right: 18, top: 16, bottom: 32 };
@@ -38,9 +65,60 @@ function frequencies(fMaxHz) {
 }
 
 /**
- * L(f) = 10·log10( Σᵢ wᵢ · (Δfᵢ/2)² / ((f − fᵢ)² + (Δfᵢ/2)²) ), before the
- * reference is subtracted. wᵢ is modes[i].energyWeight and Δfᵢ is
- * modeDamping[i].bandwidthHz.
+ * The bandwidth at which a mode of unit weight contributes 0 dB. It only fixes
+ * the origin of a scale the caller re-zeroes against the untreated room anyway,
+ * so its value is arbitrary; 1 Hz keeps the intermediate numbers readable when
+ * this function is checked by hand.
+ */
+const REF_BANDWIDTH_HZ = 1;
+
+/**
+ * L(f) = 10·log10( Σᵢ wᵢ · (Δf₀/2)² / ((f − fᵢ)² + (Δfᵢ/2)²) ), before the
+ * reference is subtracted. wᵢ is modes[i].energyWeight, Δfᵢ is
+ * modeDamping[i].bandwidthHz, and Δf₀ is REF_BANDWIDTH_HZ.
+ *
+ * WHY THE PEAK SCALES AS 1/Δf².
+ *
+ * A room mode driven at steady state is a single-degree-of-freedom resonator.
+ * Held at constant drive its pressure amplitude near fᵢ goes as
+ * 1/√((f − fᵢ)² + (Δfᵢ/2)²), so the power — which is what a 10·log10 level of
+ * this kind plots — goes as 1/((f − fᵢ)² + (Δfᵢ/2)²). At resonance that is
+ * (2/Δfᵢ)², i.e. proportional to Qᵢ² with Qᵢ = fᵢ/Δfᵢ. Doubling a mode's
+ * bandwidth costs it 6 dB of peak height. Δfᵢ therefore appears in this sum
+ * once, in the denominator, and nowhere else.
+ *
+ * This function used to multiply each term by (Δfᵢ/2)², which cancelled exactly
+ * that denominator and normalised every Lorentzian to a peak of wᵢ. Damping
+ * could then only ever widen a peak, never lower one — and because widening
+ * increases the overlap between neighbours, and overlapping modes sum, treating
+ * a room made the drawn curve RISE. On the reference room, one wall of
+ * mineralwool_panel_50 put the treated curve above the untreated one at all 480
+ * sample points, up to +10.6 dB, while RT60 mid fell from 2.79 s to 0.58 s. The
+ * chart said the room got louder everywhere as it got dramatically better.
+ *
+ * WHY NOT 1/Δf. Scaling the peak as 1/Δfᵢ is the normalisation that holds each
+ * mode's total energy constant as it broadens: the Lorentzian's area is
+ * π·(Δfᵢ/2)·peak, so peak ∝ 1/Δfᵢ keeps the area fixed. That is the correct
+ * reading of an impulse — absorption redistributes one release of energy over a
+ * wider band without destroying it in the instant. It is not what this chart
+ * claims to show. The title is "Modal response curve" and the axis is a level
+ * against frequency: a steady-state driven response, where a source keeps
+ * supplying power and damping keeps removing it. There the peak, not the area,
+ * is what damping governs, and it goes as Q². Measured on the reference room
+ * the difference is not cosmetic: 1/Δf still drew the treated curve above the
+ * untreated one at 418 of 480 points, because halving the peaks is not enough
+ * to offset what the merging gains.
+ *
+ * Two consequences worth knowing, both of which fall out of Δfᵢ appearing only
+ * as +(Δfᵢ/2)² in a denominator:
+ *
+ *   - Every term decreases monotonically as its mode is damped, so adding
+ *     absorption can never raise this curve anywhere. The old model's central
+ *     failure is now impossible by construction rather than by luck.
+ *   - Far from resonance, where (f − fᵢ)² ≫ (Δfᵢ/2)², a term does not depend on
+ *     Δfᵢ at all. The floor between the modes stays where it is while the peaks
+ *     come down onto it. The curve flattens by losing its peaks, which is what
+ *     treating a room actually does to it.
  */
 function rawCurve(freqs, modes, damping) {
   const out = new Float64Array(freqs.length);
@@ -49,13 +127,13 @@ function rawCurve(freqs, modes, damping) {
     const bw = damping[m] ? damping[m].bandwidthHz : 0;
     half[m] = Math.max(bw, 1e-6) / 2;
   }
+  const halfRef2 = (REF_BANDWIDTH_HZ / 2) * (REF_BANDWIDTH_HZ / 2);
   for (let i = 0; i < freqs.length; i++) {
     const f = freqs[i];
     let sum = 0;
     for (let m = 0; m < modes.length; m++) {
       const d = f - modes[m].freqHz;
-      const h2 = half[m] * half[m];
-      sum += modes[m].energyWeight * (h2 / (d * d + h2));
+      sum += (modes[m].energyWeight * halfRef2) / (d * d + half[m] * half[m]);
     }
     out[i] = 10 * Math.log10(Math.max(sum, 1e-12));
   }
@@ -110,7 +188,8 @@ export function createCurve(svg, { reducedMotion = () => false } = {}) {
     svg.replaceChildren(
       el('title', { id: 'curve-title' }, 'Modal response curve'),
       el('desc', { id: 'curve-desc' },
-        'Relative level in decibels against frequency on a logarithmic axis. '
+        'Relative level in decibels against frequency on a logarithmic axis, '
+        + 'with 0 dB the tallest peak this room has untreated. '
         + 'Every peak and its width is also listed in the mode table beside this chart.'),
     );
 
@@ -277,12 +356,13 @@ export function createCurve(svg, { reducedMotion = () => false } = {}) {
       // describing a room the user has since resized. The copy under the chart
       // says exactly this — the two must not drift apart again.
       //
-      // It puts the untreated room's tallest peak at +6 dB rather than at the
-      // top of the axis, leaving HEADROOM_DB of room above it. Absorbing the
-      // bass merges neighbouring peaks, and merged peaks sum: the treated curve
-      // is the taller one. Spending the headroom upward and clipping the deep
-      // valleys instead is the right trade, because the valleys between razor
-      // peaks carry no information and the merged hump is the whole lesson.
+      // It puts the untreated room's tallest peak at DB_TOP − HEADROOM_DB, which
+      // the constants at the top of this file place on 0 dB: every value the
+      // user reads is then "this much quieter than the worst peak this room has
+      // untreated". The headroom above it is not spare decoration — treatment
+      // cannot lift this curve, but assigning a surface something LESS
+      // absorptive than its default can, and swapping glass_single for
+      // glass_double in a glazed room is worth about 9 dB of it.
       //
       // ghostModes is always supplied by the caller. It is never defaulted to
       // `modes`: that collapse drew the ghost exactly under the live path and
