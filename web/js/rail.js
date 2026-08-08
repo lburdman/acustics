@@ -17,7 +17,7 @@ import { fixed, surfaceName } from './format.js';
 import {
   WALLS, SURFACE_ORDER, HOSTABLE_SURFACES, DEFAULT_MATERIAL, MIN_PANEL_M,
   wallWidth, areaFormula, clampAperture, clampSurfaces, clamp01,
-  makeAperture, makeAbsorber, objectsOn, objectAreaM2, objectFraction,
+  makeAperture, makeAbsorber, hostCandidates, objectsOn, objectAreaM2, objectFraction,
   surfaceKind, treatedFraction, openFraction, openAreaM2,
   surfaceSpans, moveAbsorber, resizeAbsorber, rehostAbsorber, coverageFraction,
 } from './state.js';
@@ -107,22 +107,126 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
     revealSurface(o.hostSurface);
   }
 
-  dom.btnAddDoor.addEventListener('click', () => addObject(makeAperture(state, 'door')));
-  dom.btnAddWindow.addEventListener('click', () => addObject(makeAperture(state, 'window')));
-  dom.btnAddPhonoabsorbent.addEventListener('click', () => {
+  // ── Choosing the surface ─────────────────────────────────────────────────
+  //
+  // Adding an object is two steps, not one: say what, then say WHERE. The app
+  // used to decide the where on its own — the first wall a door fitted on, the
+  // emptiest surface for a panel — which is a fine default and a terrible
+  // answer to "put the window on wall C". So the Add button now opens a picker
+  // of the surfaces that category can live on, and the object is created only
+  // once one is chosen.
+  //
+  // Every candidate surface is listed even when it cannot take the object,
+  // disabled and carrying the reason. A surface that vanishes from the list is
+  // a surface the user goes looking for; one that says "no clear span left"
+  // tells them what to fix.
+
+  const ADD_BUTTONS = [
+    ['door', dom.btnAddDoor],
+    ['window', dom.btnAddWindow],
+    ['phonoabsorbent', dom.btnAddPhonoabsorbent],
+  ];
+  let picking = null;   // the category whose picker is open, or null
+
+  for (const [category, button] of ADD_BUTTONS) {
+    if (!button) continue;
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      // The same button closes what it opened, so it behaves like the
+      // disclosure it now is.
+      if (picking === category) closePicker({ focusButton: true });
+      else openPicker(category);
+    });
+  }
+
+  function openPicker(category) {
+    if (!dom.objectPicker) {
+      // No picker markup to draw into: fall back to the old one-click add
+      // rather than leaving the button dead.
+      placeObject(category, null);
+      return;
+    }
+    picking = category;
+    notice('');
+    const noun = CATEGORY_NOUN[category].toLowerCase();
+    const candidates = hostCandidates(state, lastAreas || {}, category);
+
+    dom.objectPicker.replaceChildren(h('div', { class: 'picker' }, [
+      h('p', { class: 'picker-title', id: 'object-picker-title', text: `Where does the ${noun} go?` }),
+      h('div', { class: 'picker-options' }, candidates.map((c) => h('button', {
+        type: 'button', class: 'picker-option', disabled: !c.ok || null,
+        onclick: () => placeObject(category, c.surface),
+      }, [
+        h('span', { class: 'picker-option-name', text: surfaceName(c.surface) }),
+        h('span', { class: 'picker-option-hint mono', text: c.hint }),
+      ]))),
+      h('button', {
+        type: 'button', class: 'text-button', text: 'Cancel',
+        onclick: () => closePicker({ focusButton: true }),
+      }),
+    ]));
+    dom.objectPicker.hidden = false;
+    syncAddButtons();
+
+    const first = dom.objectPicker.querySelector('.picker-option:not([disabled])');
+    if (first) first.focus();
+  }
+
+  function closePicker({ focusButton = false } = {}) {
+    const was = picking;
+    picking = null;
+    if (dom.objectPicker) {
+      dom.objectPicker.replaceChildren();
+      dom.objectPicker.hidden = true;
+    }
+    syncAddButtons();
+    if (!focusButton || !was) return;
+    const entry = ADD_BUTTONS.find(([c]) => c === was);
+    if (entry && entry[1]) entry[1].focus();
+  }
+
+  function syncAddButtons() {
+    for (const [category, button] of ADD_BUTTONS) {
+      if (button) button.setAttribute('aria-expanded', picking === category ? 'true' : 'false');
+    }
+  }
+
+  // Escape leaves the picker the way it leaves every other transient thing.
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && picking) closePicker({ focusButton: true });
+  });
+
+  /**
+   * Build the object on the surface that was chosen and attach it. `surface` is
+   * null only when there is no picker to choose with, in which case the
+   * factories fall back to picking a host themselves.
+   */
+  function placeObject(category, surface) {
     const areas = lastAreas || {};
-    const first = materialsFor('phonoabsorbent', null)[0];
-    const made = makeAbsorber(state, areas, first ? first.id : '');
-    // A panel now has to FIT somewhere, so it can be refused. Saying so beats
-    // adding one and letting it turn up shrunk to nothing.
+    let made;
+    if (category === 'phonoabsorbent') {
+      const first = materialsFor('phonoabsorbent', null)[0];
+      made = makeAbsorber(state, areas, first ? first.id : '', surface);
+    } else {
+      made = makeAperture(state, category, surface);
+    }
+
+    // A refusal is only reachable when the picker is stale — the room changed
+    // under it — but it stays a real outcome, and saying so beats adding an
+    // object that turns up shrunk to nothing or overlapping a door.
     if (!made) {
-      notice('Every surface is covered. Move or resize something, or make the '
-        + 'room bigger, before adding another phonoabsorbent.');
+      const noun = CATEGORY_NOUN[category].toLowerCase();
+      notice(surface
+        ? `${surfaceName(surface)} has no room for a ${noun} any more. `
+          + 'Move or resize what is on it, or pick another surface.'
+        : `Nowhere left to put a ${noun}. Move or resize something, or make the `
+          + 'room bigger, first.');
       return;
     }
     notice('');
+    closePicker();
     addObject(made);
-  });
+  }
 
   /** The one line under the Add buttons that says why a click did nothing. */
   function notice(text) {
@@ -478,13 +582,23 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       }
     }
 
+    // Taking an object away is as ordinary as adding one, so it gets a real
+    // button on the patch's header row rather than a text link buried under
+    // three sliders. It reads "Delete" beside the thing it deletes, and its
+    // accessible name says which one — "Delete" alone, repeated once per
+    // object, tells a screen-reader user nothing.
     const remove = h('button', {
-      type: 'button', class: 'text-button', text: 'Remove',
+      type: 'button', class: 'patch-delete', text: 'Delete',
+      'aria-label': `Delete this ${noun.toLowerCase()}`,
       onclick: () => {
         state.objects = state.objects.filter((x) => x.id !== o.id);
+        if (picking) closePicker();
+        notice('');
         onStructureChange();
       },
     });
+
+    const head = h('div', { class: 'patch-head' }, [title, remove]);
 
     if (o.category === 'phonoabsorbent') {
       const absId = `abs-${o.id}`;
@@ -560,7 +674,7 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
       };
 
       return h('div', { class: 'patch', 'data-patch': idBase, 'data-object': String(o.id) }, [
-        title,
+        head,
         h('div', { class: 'aperture-cell' }, [
           h('label', { for: `host-${idBase}`, text: 'On' }), hostSelect,
         ]),
@@ -587,7 +701,6 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
         ]),
         posSlider('u', 'widthM', 'offsetM', labels.u, labels.uText),
         posSlider('v', 'heightM', 'sillM', labels.v, labels.vText),
-        remove,
       ]);
     }
 
@@ -656,7 +769,7 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
     });
 
     return h('div', { class: 'patch', 'data-patch': idBase, 'data-object': String(o.id) }, [
-      title,
+      head,
       h('div', { class: 'aperture-cell' }, [
         h('label', { for: `mat-${idBase}`, text: 'Type' }), typeSelect,
       ]),
@@ -688,7 +801,6 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
         h('label', { for: `${apId}-sill`, text: 'Sill height' }),
         h('div', { class: 'slider-row' }, [sillRange, sillOut]),
       ]),
-      remove,
     ]);
   }
 

@@ -55,6 +55,7 @@ const dom = {
   btnAddDoor: $('btn-add-door'),
   btnAddWindow: $('btn-add-window'),
   btnAddPhonoabsorbent: $('btn-add-phonoabsorbent'),
+  objectPicker: $('object-picker'),
   objectsNotice: $('objects-notice'),
   apertureError: $('aperture-error'),
   absorptionEyebrow: $('absorption-eyebrow'),

@@ -541,6 +541,52 @@ select[disabled] { color: var(--graphite-24); }
   margin: 0; font: 600 var(--t-eyebrow)/1.2 var(--mono);
   letter-spacing: .14em; text-transform: uppercase;
 }
+/* Title on the left, Delete on the right: the object is named beside the
+   control that takes it away, and the control is the same distance from the
+   top of every patch. */
+.patch-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s3); min-height: 28px;
+}
+.patch-head > .patch-title { min-width: 0; }
+.patch-delete {
+  font: 500 var(--t-micro)/1 var(--sans);
+  color: var(--graphite-72); background: none;
+  border: 1px solid var(--graphite-24); border-radius: var(--r-control);
+  padding: 6px var(--s2); cursor: pointer; flex: 0 0 auto;
+}
+.patch-delete:hover { color: var(--bronze); border-color: var(--bronze); }
+
+/* The surface picker: step two of adding an object. Sits directly under the
+   Add buttons that opened it, so the answer appears where the question was
+   asked. Every candidate surface is shown; the ones that cannot take the
+   object are disabled and say why rather than disappearing. */
+.picker {
+  background: var(--plaster); border-radius: var(--r-panel); box-shadow: var(--elev);
+  padding: var(--s4);
+  display: flex; flex-direction: column; gap: var(--s3);
+}
+.picker-title {
+  margin: 0; font: 600 var(--t-eyebrow)/1.2 var(--mono);
+  letter-spacing: .14em; text-transform: uppercase;
+}
+.picker-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s2);
+}
+.picker-option {
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+  background: none; color: var(--graphite);
+  border: 1px solid var(--graphite-24); border-radius: var(--r-control);
+  padding: var(--s2) var(--s3); min-height: 44px; cursor: pointer;
+}
+.picker-option:hover:not([disabled]) { border-color: var(--bronze); color: var(--bronze); }
+.picker-option[disabled] {
+  color: var(--graphite-24); border-color: var(--graphite-12); cursor: not-allowed;
+}
+.picker-option-name { font: 500 var(--t-small)/1.2 var(--sans); }
+.picker-option-hint { font-size: var(--t-micro); color: var(--graphite-72); }
+.picker-option[disabled] .picker-option-hint { color: var(--graphite-24); }
 .aperture-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: var(--s3);
