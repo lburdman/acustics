@@ -721,28 +721,62 @@ export function clampAperture(room, aperture) {
   return { maxOffset, maxSill };
 }
 
-/**
- * A new door is 0.82 × 2.03 m on the first wall with room for it; a new window
- * 1.20 × 1.20 m, centred, sill (Lz − h)/2. Both are placed where they do not
- * intersect an opening already on that wall, because the core refuses overlaps.
- */
-export function makeAperture(state, category) {
-  const { room } = state;
+/** The size a new opening is born at, before any wall has been chosen. */
+function apertureShape(room, category) {
   const isDoor = category === 'door';
   const widthM = isDoor ? Math.min(0.82, room.lx * 0.9, room.ly * 0.9) : Math.min(1.2, room.lx * 0.9, room.ly * 0.9);
   const heightM = isDoor ? Math.min(2.03, room.lz) : Math.min(1.2, room.lz);
   const sillM = isDoor ? 0 : Math.max(0, (room.lz - heightM) / 2);
+  return { widthM, heightM, sillM };
+}
+
+/**
+ * Where a new opening of this category would land on this wall, or null when
+ * that wall has no clear span for it. Answers the question the surface picker
+ * asks of every wall BEFORE anything is added, so a wall that cannot take the
+ * opening is offered as refused rather than as a click that silently fails.
+ * It mints no id and mutates nothing.
+ */
+export function apertureSlot(state, category, wall) {
+  const { room } = state;
+  const { widthM, heightM, sillM } = apertureShape(room, category);
+  const span = wallWidth(room, wall);
+  if (span < widthM) return null;
+  const offsetM = freeOffset(state, wall, widthM, heightM, sillM, span);
+  if (offsetM === null) return null;
+  return { widthM, heightM, sillM, offsetM };
+}
+
+/**
+ * A new door is 0.82 × 2.03 m, a new window 1.20 × 1.20 m centred at sill
+ * (Lz − h)/2. Both are placed where they do not intersect an opening already on
+ * that wall, because the core refuses overlaps.
+ *
+ * `wall` names the wall the object is being added to — the surface the user
+ * picked. It stays optional: called without one this keeps the old behaviour of
+ * taking the first wall with room, which is what the initial state and any
+ * caller that has not asked the user still want. Returns null when the NAMED
+ * wall has no room, because a deliberate choice deserves a refusal rather than
+ * a silent relocation to another wall.
+ */
+export function makeAperture(state, category, wall = null) {
+  const { room } = state;
+  const isDoor = category === 'door';
+  const { widthM, heightM, sillM } = apertureShape(room, category);
   const shape = {
     id: newObjectId(), category, type: '',
     hostSurface: isDoor ? 'DOOR' : 'WINDOW',
     widthM, heightM, sillM, openFraction: 0,
   };
 
-  for (const wall of WALLS) {
-    const span = wallWidth(room, wall);
-    if (span < widthM) continue;
-    const offsetM = freeOffset(state, wall, widthM, heightM, sillM, span);
-    if (offsetM !== null) return { ...shape, onWall: wall, offsetM };
+  if (wall) {
+    const slot = apertureSlot(state, category, wall);
+    return slot ? { ...shape, onWall: wall, offsetM: slot.offsetM } : null;
+  }
+
+  for (const w of WALLS) {
+    const slot = apertureSlot(state, category, w);
+    if (slot) return { ...shape, onWall: w, offsetM: slot.offsetM };
   }
   // Nothing fits cleanly: place it centred on wall A and let the core say so.
   return { ...shape, onWall: 'WALL_A', offsetM: Math.max(0, (room.lx - widthM) / 2) };
@@ -762,43 +796,105 @@ export function makeAperture(state, category) {
  * and if nothing fits at all this returns null: an object that cannot be put
  * anywhere should not be added and then complained about.
  */
-export function makeAbsorber(state, areas, materialId = '') {
-  let best = null;
-  let bestFree = -1;
-  for (const surface of HOSTABLE_SURFACES) {
-    const info = areas[surface];
-    if (!info || !info.exists || info.areaM2 <= 0) continue;
-    const free = (1 - objectFraction(state, areas, surface)) * info.areaM2;
-    if (free > bestFree) { best = surface; bestFree = free; }
-  }
-  if (!best) return null;
+export function absorberSlot(state, areas, surface) {
+  const info = areas[surface];
+  if (!info || !info.exists || info.areaM2 <= 0) return null;
 
-  const { spanU, spanV } = surfaceSpans(state.room, best);
+  const { spanU, spanV } = surfaceSpans(state.room, surface);
   if (!(spanU > 0 && spanV > 0)) return null;
 
-  const target = Math.max(0, bestFree) * 0.25;
+  const free = Math.max(0, (1 - objectFraction(state, areas, surface)) * info.areaM2);
+  const target = free * 0.25;
   const round = (v, span) =>
     Math.min(span, Math.max(MIN_PANEL_M, Math.round(v * 100) / 100));
   let widthM = round(Math.sqrt(Math.max(target, 0) * (spanU / spanV)), spanU);
   let heightM = round(Math.sqrt(Math.max(target, 0) * (spanV / spanU)), spanV);
 
-  const obstacles = surfaceObstacles(state, best);
-  let slot = findSlot(obstacles, spanU, spanV, widthM, heightM, null, best);
+  const obstacles = surfaceObstacles(state, surface);
+  let slot = findSlot(obstacles, spanU, spanV, widthM, heightM, null, surface);
   for (let i = 0; !slot && i < 12; i++) {
     const nextW = Math.max(MIN_PANEL_M, Math.round(widthM * 0.85 * 100) / 100);
     const nextH = Math.max(MIN_PANEL_M, Math.round(heightM * 0.85 * 100) / 100);
     if (nextW === widthM && nextH === heightM) break;
     widthM = nextW;
     heightM = nextH;
-    slot = findSlot(obstacles, spanU, spanV, widthM, heightM, null, best);
+    slot = findSlot(obstacles, spanU, spanV, widthM, heightM, null, surface);
   }
   if (!slot) return null;
 
+  return { widthM, heightM, offsetM: slot.offsetM, sillM: slot.sillM, freeM2: free };
+}
+
+/**
+ * `surface` names the host the user picked. Without one the old rule stands:
+ * the emptiest surface that can actually hold a panel — "emptiest" alone was
+ * not enough, since the roomiest surface by area can still have no free
+ * RECTANGLE left in it.
+ */
+export function makeAbsorber(state, areas, materialId = '', surface = null) {
+  let host = surface;
+  let slot = host ? absorberSlot(state, areas, host) : null;
+
+  if (!host) {
+    let bestFree = -1;
+    for (const s of HOSTABLE_SURFACES) {
+      const info = areas[s];
+      if (!info || !info.exists || info.areaM2 <= 0) continue;
+      const free = (1 - objectFraction(state, areas, s)) * info.areaM2;
+      if (free <= bestFree) continue;
+      const candidate = absorberSlot(state, areas, s);
+      if (!candidate) continue;
+      host = s;
+      slot = candidate;
+      bestFree = free;
+    }
+  }
+  if (!host || !slot) return null;
+
   return {
     id: newObjectId(), category: 'phonoabsorbent', type: materialId,
-    hostSurface: best, widthM, heightM,
+    hostSurface: host, widthM: slot.widthM, heightM: slot.heightM,
     offsetM: slot.offsetM, sillM: slot.sillM,
   };
+}
+
+/**
+ * Which surfaces may receive a new object of this category, and what is in the
+ * way where they may not. The picker in the rail is drawn straight from this:
+ * every candidate is listed, in the order the rest of the app names surfaces,
+ * and one that cannot take the object is offered as refused with the reason,
+ * never hidden. Knowing WHY a wall is unavailable is half of knowing what to do
+ * about it.
+ *
+ * An opening goes on a wall; a phonoabsorbent goes on any of the six surfaces.
+ * Nothing here mints an id or touches state.
+ */
+export function hostCandidates(state, areas, category) {
+  if (category === 'phonoabsorbent') {
+    return HOSTABLE_SURFACES.map((surface) => {
+      const info = areas[surface];
+      if (!info || !info.exists || info.areaM2 <= 0) {
+        return { surface, ok: false, hint: 'not in this room' };
+      }
+      const slot = absorberSlot(state, areas, surface);
+      if (!slot) return { surface, ok: false, hint: 'no free space left' };
+      return {
+        surface, ok: true,
+        hint: `${slot.freeM2.toFixed(2)} m² free · ${slot.widthM.toFixed(2)} × ${slot.heightM.toFixed(2)} m`,
+      };
+    });
+  }
+
+  return WALLS.map((wall) => {
+    const span = wallWidth(state.room, wall);
+    if (!(span > 0)) return { surface: wall, ok: false, hint: 'not in this room' };
+    const slot = apertureSlot(state, category, wall);
+    if (!slot) return { surface: wall, ok: false, hint: 'no clear span left' };
+    return {
+      surface: wall, ok: true,
+      hint: `${span.toFixed(2)} m wide · ${slot.widthM.toFixed(2)} × ${slot.heightM.toFixed(2)} m`,
+    };
+  });
 }
 
 /**
