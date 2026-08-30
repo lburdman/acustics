@@ -101,7 +101,7 @@ Read these three documents in order; they answer different questions.
 the one-glance answer to "is this still correct", with obtained versus expected
 for every golden check the PRD names.
 
-**Current state: 76 gating checks, 75 passing, 1 failing.** The failure is a
+**Current state: 78 gating checks, 77 passing, 1 failing.** The failure is a
 defect in the PRD's expected value for one scenario, not in the code — the
 arithmetic is in [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md) and the
 tolerance was not widened to hide it.

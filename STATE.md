@@ -27,7 +27,7 @@ States: `TODO` · `DOING` · `BLOCKED` · `DONE`. **No batch ended `BLOCKED`.**
 
 ## Validation summary
 
-`make validate` → **76 gating checks, 75 passing, 1 failing**, plus 3
+`make validate` → **78 gating checks, 77 passing, 1 failing**, plus 3
 informational references. Full obtained-versus-expected ledger in
 [`VALIDATION_REPORT.md`](VALIDATION_REPORT.md).
 

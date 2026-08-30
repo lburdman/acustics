@@ -21,3 +21,6 @@ venv/
 
 # Agent scratch
 .atl/
+
+# Agent scratch
+.claude/
