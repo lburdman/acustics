@@ -33,6 +33,7 @@ make rt        # print the reference room's RT60 per octave band
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080
+make figure    # redraw docs/modal-distribution.svg from the mode census
 make ci        # lint + build + test + validate, exactly what CI runs
 ```
 

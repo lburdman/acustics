@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-01 15:14:04 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-30 21:27:08 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.

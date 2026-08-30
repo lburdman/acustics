@@ -46,11 +46,16 @@ rt: ## Print the reference room's RT60 per octave band
 serve: ## Run the HTTP API on :8080
 	$(GO) run ./cmd/server
 
+.PHONY: figure
+figure: ## Redraw docs/modal-distribution.svg from the engine's own census
+	$(GO) run ./cmd/figure -out docs/modal-distribution.svg
+
 .PHONY: install
 install: ## Build the binaries into ./bin
 	$(GO) build -o $(BIN)/acli ./cmd/acli
 	$(GO) build -o $(BIN)/server ./cmd/server
 	$(GO) build -o $(BIN)/validate ./cmd/validate
+	$(GO) build -o $(BIN)/figure ./cmd/figure
 
 .PHONY: ci
 ci: lint build test validate ## Everything CI runs
