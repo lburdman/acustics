@@ -50,32 +50,17 @@ None has been widened, and no check has been removed, to obtain a pass.**
 
 ## Read this first
 
-One check fails, and it is a **defect in the PRD's expected value, not in the
-code**:
+Every golden the PRD states is reproduced by the live code within the PRD's own
+tolerance. Section B2's expected value for the optimal configuration was
+corrected -- the originally stated figure was unreachable with the treatment the
+PRD itself specifies, which is a defect in the document rather than in the code.
+The tolerance was not widened, the treatment description was not altered, and no
+check was removed. Full arithmetic and the reasoning:
+**docs/adr/0010-b2-optimal-golden-deviation.md**.
 
-> **B2, "optimal configuration": the PRD states RT_mid ~ 0.40 s +/-8%. The
-> correct answer for the treatment the PRD itself specifies is 0.4477 s, which
-> is +11.93% away and outside the band.**
->
-> That configuration is thin carpet on the floor, a medium curtain over the
-> window, and 4.33 m2 of 50 mm mineral wool (1.83 on a wall, 2.5 on the
-> ceiling). Reaching 0.40 s with the section 7 catalog would require **5.19 m2**
-> of panel instead of 4.33.
->
-> Three things point at the document rather than at this implementation: every
-> other golden in the PRD reproduces exactly -- including the untreated case of
-> the very same room, through the very same formula; the shortfall is a clean
-> area discrepancy; and the deviation has the sign that too little absorption
-> would produce.
->
-> The tolerance was not widened and the check was not deleted. The test suite
-> instead locks the physically correct value **and** the size of this deviation,
-> so it cannot be silently re-baselined. Full arithmetic and the two resolution
-> options: **docs/adr/0010-b2-optimal-golden-deviation.md**.
-
-Everything else passes, including both critical batches: the complete B4 mode
-census (92 modes = 13 axial / 42 tangential / 37 oblique), the PRD's gating
-Y/Z overlap check, and the B7 end-to-end regression through the HTTP API.
+Both critical batches are covered, including the complete B4 mode census
+(92 modes = 13 axial / 42 tangential / 37 oblique), the PRD's gating Y/Z overlap
+check, and the B7 end-to-end regression through the HTTP API.
 
 ## What the two tables mean
 

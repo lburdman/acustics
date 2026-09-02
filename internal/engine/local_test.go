@@ -1,12 +1,15 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
 
 	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/damping"
 	"github.com/mburdman/acustics/internal/engine"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/golden"
@@ -114,7 +117,8 @@ func TestAnalyzeRespectsACancelledContext(t *testing.T) {
 func TestAnalyzeAcceptsACatalogOverride(t *testing.T) {
 	req := refRequest()
 	req.CatalogRaw = []byte(`{"version":"site","materials":[
-	  {"id":"concrete_painted","name":"Measured plaster","alpha":[0.5,0.5,0.5,0.5,0.5,0.5]}]}`)
+	  {"id":"concrete_painted","name":"Measured plaster","alpha":[0.5,0.5,0.5,0.5,0.5,0.5],
+	   "category":"structural","appliesTo":"all"}]}`)
 
 	got, err := engine.NewLocal().Analyze(context.Background(), req)
 	if err != nil {
@@ -136,7 +140,7 @@ func TestAnalyzeAcceptsACatalogOverride(t *testing.T) {
 
 func TestAnalyzeRejectsAMalformedCatalogOverride(t *testing.T) {
 	req := refRequest()
-	req.CatalogRaw = []byte(`{"materials":[{"id":"x","name":"x","alpha":[9,9,9,9,9,9]}]}`)
+	req.CatalogRaw = []byte(`{"version":"site","materials":[{"id":"x","name":"x","alpha":[9,9,9,9,9,9]}]}`)
 	if _, err := engine.NewLocal().Analyze(context.Background(), req); err == nil {
 		t.Fatal("an out-of-range alpha was accepted")
 	}
@@ -206,13 +210,177 @@ func TestMaterialsReturnsThePinnedCatalog(t *testing.T) {
 	if got.Version != material.CatalogVersion {
 		t.Errorf("Version = %q, want %q", got.Version, material.CatalogVersion)
 	}
-	if len(got.Materials) != 46 {
-		t.Errorf("got %d materials, want 46", len(got.Materials))
+	if len(got.Materials) != 47 {
+		t.Errorf("got %d materials, want 47", len(got.Materials))
 	}
 	for _, m := range got.Materials {
 		if m.ID == "" || m.Name == "" {
 			t.Errorf("material %+v is missing an id or name", m)
 		}
+	}
+}
+
+// --- Aperture position is presentation only --------------------------------
+
+// The load-bearing assertion behind ADR 0017. Positioning every aperture must
+// leave the *entire* analysis byte-identical apart from the placement echo
+// itself — not merely close, and not merely equal in the fields this test
+// thought to name.
+func TestPositioningTheAperturesChangesNothingButThePlacements(t *testing.T) {
+	bare := refRequest()
+
+	positioned := refRequest()
+	positioned.Apertures = reference.Apertures()
+	positioned.Apertures[0].OffsetM = geom.Offset(0)   // door shoved into the corner
+	positioned.Apertures[0].SillM = geom.Offset(0.6)   // and hung off the floor
+	positioned.Apertures[1].OffsetM = geom.Offset(0.8) // window slid along wall B
+	positioned.Apertures[1].SillM = geom.Offset(1.4)
+
+	ctx := context.Background()
+	before, err := engine.NewLocal().Analyze(ctx, bare)
+	if err != nil {
+		t.Fatalf("bare: %v", err)
+	}
+	after, err := engine.NewLocal().Analyze(ctx, positioned)
+	if err != nil {
+		t.Fatalf("positioned: %v", err)
+	}
+
+	// The echo is the one field that is *supposed* to move, so it is the one
+	// field excluded — and it is asserted to have moved, or this test would pass
+	// on an implementation that ignored position entirely.
+	if before.Placements[0] == after.Placements[0] {
+		t.Fatal("the placement echo did not respond to an explicit position")
+	}
+	before.Placements, after.Placements = nil, nil
+
+	a, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) {
+		t.Fatalf("moving the apertures moved an acoustic result\n bare: %s\n moved: %s", a, b)
+	}
+}
+
+func TestAnalyzeEchoesTheResolvedPlacements(t *testing.T) {
+	got, err := engine.NewLocal().Analyze(context.Background(), refRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Placements) != len(reference.Apertures()) {
+		t.Fatalf("got %d placements, want %d", len(got.Placements), len(reference.Apertures()))
+	}
+	// The reference room supplies no positions, so this is the default rule
+	// travelling across the seam: door centred on wall A and on the floor.
+	door := got.Placements[0]
+	if door.SillM != 0 || math.Abs(door.OffsetM-(3.0-0.62)/2) > 1e-9 {
+		t.Errorf("door placement = %+v, want it centred on wall A at sillM 0", door)
+	}
+}
+
+// --- Modal damping ----------------------------------------------------------
+
+// Damping is the one quantity that needs both regimes, so the seam is where it
+// has to be assembled. If it is not parallel to Modes a client cannot use it.
+func TestAnalyzeReturnsDampingParallelToTheModes(t *testing.T) {
+	got, err := engine.NewLocal().Analyze(context.Background(), refRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ModeDamping) != len(got.Modes) {
+		t.Fatalf("got %d damping entries for %d modes", len(got.ModeDamping), len(got.Modes))
+	}
+	for i, d := range got.ModeDamping {
+		if d.FreqHz != got.Modes[i].FreqHz {
+			t.Fatalf("damping[%d] describes %v Hz but modes[%d] is %v Hz",
+				i, d.FreqHz, i, got.Modes[i].FreqHz)
+		}
+	}
+}
+
+// The reference room untreated: RT60[125] = 2.476025 s, and every mode below
+// 88.4 Hz borrows it.
+func TestDampingOfTheFirstAxialModeCarriesTheB2Numbers(t *testing.T) {
+	got, err := engine.NewLocal().Analyze(context.Background(), refRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := got.ModeDamping[0]
+
+	if math.Abs(got.Modes[0].FreqHz-57.1667) > 1e-3 {
+		t.Fatalf("the first mode is at %v Hz, not the B4 golden's 57.17", got.Modes[0].FreqHz)
+	}
+	if !first.OutOfBandRange {
+		t.Error("57.17 Hz is an octave below the 125 Hz band and must be marked out of range")
+	}
+	if first.Band != octave.B125 {
+		t.Errorf("Band = %s, want %s", first.Band, octave.B125)
+	}
+	if math.Abs(first.RT60S-2.476025) > 1e-5 {
+		t.Errorf("RT60S = %v, want the B2 golden's 2.476025", first.RT60S)
+	}
+	if math.Abs(first.TauS-damping.Tau(first.RT60S)) > 1e-12 {
+		t.Errorf("TauS = %v, want %v", first.TauS, damping.Tau(first.RT60S))
+	}
+	if math.Abs(first.BandwidthHz-damping.Bandwidth(first.RT60S)) > 1e-12 {
+		t.Errorf("BandwidthHz = %v, want %v", first.BandwidthHz, damping.Bandwidth(first.RT60S))
+	}
+}
+
+// Treating the room must change the damping and nothing else about a mode. This
+// is the misconception the feature exists to get right: absorption does not
+// retune a room.
+func TestTreatmentShortensTheDecayWithoutMovingAnyMode(t *testing.T) {
+	ctx := context.Background()
+	bare, err := engine.NewLocal().Analyze(ctx, refRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	treatedReq := refRequest()
+	treatedReq.Plan = reference.Optimal()
+	treated, err := engine.NewLocal().Analyze(ctx, treatedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(bare.Modes) != len(treated.Modes) {
+		t.Fatalf("treatment changed the mode count from %d to %d", len(bare.Modes), len(treated.Modes))
+	}
+	for i := range bare.Modes {
+		if bare.Modes[i] != treated.Modes[i] {
+			t.Fatalf("treatment moved mode %d: %+v became %+v", i, bare.Modes[i], treated.Modes[i])
+		}
+	}
+	if bare.ModeCounts != treated.ModeCounts {
+		t.Errorf("treatment changed the census from %+v to %+v", bare.ModeCounts, treated.ModeCounts)
+	}
+
+	b, tr := bare.ModeDamping[0], treated.ModeDamping[0]
+	if !(tr.TauS < b.TauS) {
+		t.Errorf("treated tau %v is not shorter than bare tau %v", tr.TauS, b.TauS)
+	}
+	if !(tr.BandwidthHz > b.BandwidthHz) {
+		t.Errorf("treated bandwidth %v is not wider than bare bandwidth %v", tr.BandwidthHz, b.BandwidthHz)
+	}
+	// The two figures the frontend animates, at the 125 Hz band the reference
+	// room's low modes all borrow.
+	//
+	// Note how much smaller the improvement is here than in RT_mid: 2.785 s to
+	// 0.448 s is a factor of 6.2, but at 125 Hz it is 2.476 s to 2.033 s, a
+	// factor of 1.2. Carpet, thin panels and a curtain barely touch the bottom
+	// octave. A visualisation driven by RT_mid would show the low modes stopping
+	// dead; driven per band, it shows them still ringing, which is what the room
+	// actually does.
+	if math.Abs(b.TauS-0.179228) > 1e-5 {
+		t.Errorf("bare tau = %v s, want 0.179228 (RT60[125] = 2.476025 s)", b.TauS)
+	}
+	if math.Abs(tr.TauS-0.147154) > 1e-5 {
+		t.Errorf("treated tau = %v s, want 0.147154 (RT60[125] = 2.03293 s)", tr.TauS)
 	}
 }
 

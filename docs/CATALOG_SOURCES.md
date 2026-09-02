@@ -14,7 +14,7 @@ ever interpolated, estimated or invented.**
 | version | materials | contents |
 |---|---|---|
 | `v1` | 7 | PRD §7 verbatim. **Frozen.** Still embedded and reachable via `material.CatalogV1()` so results recorded against it stay reproducible. |
-| `v2` | 46 | The v1 seven, coefficient for coefficient, plus 39 researched additions. **Default.** |
+| `v2` | 47 | The v1 seven, coefficient for coefficient, plus 39 researched additions and one definition, `aperture_open`. **Default.** |
 
 `TestV2CarriesEveryV1CoefficientUnchanged` asserts that v2 alters nothing from
 v1. That is what allows the catalog to grow without any RT60 golden silently
@@ -30,6 +30,7 @@ both versions. See [ADR 0014](adr/0014-catalog-v2-researched-materials.md).
 | **S3** | Marshall Long, *Architectural Acoustics*, Table 7.1 |
 | **S4** | UK DfES *Building Bulletin 93* generic acoustic dataset (citing Bobran 1973, Ingerslev 1949, Parkin & Humphries 1979, BB51 1976, Beranek 1962) |
 | **M** | Manufacturer test report, measurement standard named per row |
+| **K** | Kuttruff, *Room Acoustics*, 5th ed., §2.4 (and §5.7 for the coupled-room case) — cited for a **definition**, not a measurement |
 
 ## v1 — PRD §7 (frozen)
 
@@ -76,6 +77,18 @@ consistent.
 |---|---|---|
 | `glass_double` | S4 | single source |
 | `glass_plate_6` | S1 + S2 agree | S3 gives 0.05 at 1 kHz against 0.03; majority taken |
+
+### Open apertures — a definition, not a measurement
+
+| id | source | notes |
+|---|---|---|
+| `aperture_open` | K | α = 1.00 in **every** band **by definition**. No laboratory measured this row and none could: an open window is not a specimen. Kuttruff §2.4 defines it as "an imaginary, laterally bounded surface behind which free space extends", whose wall impedance is `Z = ρ₀c/cos Θ`, giving `R = 0` and therefore `α = 1` at every angle of incidence. §5.7 confirms the same treatment for a coupling area seen from one room. This is the historical *open window unit* the sabin derives from, so the value is a consequence of the unit rather than an input to it. |
+
+The three idealisations behind that 1.00 — an anechoic adjacent space, an
+aperture large against the wavelength, and retained rigid-wall eigenfunctions —
+are stated in full in [ADR 0020](adr/0020-open-apertures-are-perfect-absorbers.md).
+None of them is corrected for here, because there is no sourced correction to
+apply and the rule at the top of this file forbids inventing one.
 
 ### Porous and panel absorbers
 

@@ -31,6 +31,25 @@ func (e *UnknownSurfaceError) Error() string {
 	return fmt.Sprintf("assignment %d targets surface %q, which this room does not have", e.Index, e.Surface)
 }
 
+// ZeroAreaSurfaceError reports an assignment to a surface with no area left —
+// a wall entirely consumed by its apertures.
+//
+// The geometry stays permissive about that wall: a facade modelled as glazing
+// from edge to edge is a reasonable thing to express, and it contributes exactly
+// nothing to the absorption sum either way. What cannot stay silent is the
+// assignment. Nothing times any α is nothing, so accepting it would return 200
+// with a breakdown that never mentions the material the caller asked for, and no
+// hint that their input was dropped.
+type ZeroAreaSurfaceError struct {
+	Surface geom.SurfaceID
+	Index   int
+}
+
+func (e *ZeroAreaSurfaceError) Error() string {
+	return fmt.Sprintf("assignment %d targets surface %s, which its apertures leave with no area: the treatment would have no effect",
+		e.Index, e.Surface)
+}
+
 // SurfaceOverflowError reports assignments covering more area than the surface
 // has.
 type SurfaceOverflowError struct {

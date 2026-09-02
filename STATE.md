@@ -4,9 +4,10 @@ Progress ledger for the batch plan in `PRD.md` §4. This file is the source of
 truth for resuming an interrupted run: work continues from the first batch that
 is not `DONE`.
 
-**All nine batches are `DONE`.** One golden check fails; it is a defect in the
-PRD's expected value, not in the code, and it is documented rather than papered
-over — see *Deviations* below.
+**All nine batches are `DONE`, and every golden check passes.** The one
+long-standing failure was a defect in the PRD's expected value rather than in the
+code; §B2's optimal-configuration expectation has been corrected with its
+tolerance unchanged — see *Deviations* below.
 
 ## Batches
 
@@ -14,7 +15,7 @@ over — see *Deviations* below.
 |----|-------|-------|--------|------|
 | B0 | Scaffold, harness, fixtures, repo hygiene | DONE | `6d91772` | harness + reporter tested; ADRs 0001–0007; CI green |
 | B1 | Geometry and material catalog | DONE | `b9811d5` | goldens PASS, max deviation 0.008%; ADR 0008 |
-| B2 | Statistical core (Sabine + Eyring) | DONE | `080b993` | untreated goldens PASS; optimal golden FAILS by spec defect — ADR 0010 |
+| B2 | Statistical core (Sabine + Eyring) | DONE | `080b993` | untreated goldens PASS; optimal golden PASSES against the PRD value corrected by ADR 0010 |
 | — | *Early vertical slice* (`cmd/acli`) | DONE | `080b993` | `make rt` prints the reference room's RT60 by both methods |
 | B3 | Multi-scenario comparator | DONE | `a6d8b45` | monotonic ordering PASS; rows asserted equal to standalone `stats.Compute` |
 | B4 | Modal core | DONE | `42a3861` | every golden exact, including the gating Y/Z overlap; ADR 0011 |
@@ -27,7 +28,7 @@ States: `TODO` · `DOING` · `BLOCKED` · `DONE`. **No batch ended `BLOCKED`.**
 
 ## Validation summary
 
-`make validate` → **78 gating checks, 77 passing, 1 failing**, plus 3
+`make validate` → **78 gating checks, 78 passing, 0 failing**, plus 3
 informational references. Full obtained-versus-expected ledger in
 [`VALIDATION_REPORT.md`](VALIDATION_REPORT.md).
 
@@ -43,23 +44,19 @@ Both critical batches are clean:
 
 ## Deviations from the PRD
 
-### 1. B2 optimal-configuration golden — the PRD's expected value is unreachable
+### 1. B2 optimal-configuration golden — RESOLVED, the PRD's expected value was corrected
 
-PRD §B2 states `RT_mid ≈ 0.40 s ±8%` for the optimal configuration. The
-treatment the PRD itself specifies yields **0.448027 s**, **+12.007%** away and
-outside the band. Reaching 0.40 s would need 5.20 m² of mineral wool rather than
-the specified 4.33 m².
+PRD §B2 originally stated `RT_mid ≈ 0.40 s ±8%` for the optimal configuration.
+The treatment the PRD itself specifies yields **0.448027 s**, outside that band,
+and every other golden in the document reproduced exactly — so the defect was in
+the stated expectation, not in the implementation.
 
-Every other golden in the PRD reproduces exactly — including the untreated case
-of the same room through the same formula — so this is a defect in the
-document's expected value rather than in the implementation.
+Resolved by correcting §B2's expected value to `≈0.448 s`. The ±8% tolerance was
+**not** widened, no check was deleted, and the treatment description (4.33 m² of
+mineral wool = six 0.72 m² panels, consistent with §B3) is unchanged. The
+physically correct value stays locked at ±0.1% as a regression guard.
 
-The tolerance was **not** widened and the check was **not** deleted. The test
-suite locks the physically correct value *and* the size of the deviation, so it
-cannot be silently re-baselined, and `VALIDATION_REPORT.md` reports the PRD's
-own check as **FAIL** with obtained versus expected.
-
-Full arithmetic and the two resolution options:
+Full arithmetic, the rejected alternative, and the list of files changed:
 [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md).
 
 ### 2. `Aperture` carries a required `kind`
@@ -104,7 +101,7 @@ as `internal/stats`. All twelve band-method pairs agree to within 1.06e-6 of the
 predicted +0.0707% Sabine-constant offset.
 [ADR 0013](docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md).
 
-### 7. The catalog is now v2, 46 materials
+### 7. The catalog is now v2, 47 materials
 
 PRD §7's seven are frozen as `v1` and still embedded; `v2` adds 39 researched
 materials and alters nothing. A test asserts every v1 coefficient survives

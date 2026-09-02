@@ -4,37 +4,51 @@
     {
       "id": "concrete_painted",
       "name": "Painted concrete/plaster",
-      "alpha": [0.01, 0.01, 0.02, 0.02, 0.02, 0.03]
+      "alpha": [0.01, 0.01, 0.02, 0.02, 0.02, 0.03],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "glass_single",
       "name": "Single glazing",
-      "alpha": [0.35, 0.25, 0.18, 0.12, 0.07, 0.04]
+      "alpha": [0.35, 0.25, 0.18, 0.12, 0.07, 0.04],
+      "category": "window",
+      "appliesTo": "wall"
     },
     {
       "id": "door_wood",
       "name": "Wooden door",
-      "alpha": [0.14, 0.10, 0.08, 0.08, 0.08, 0.08]
+      "alpha": [0.14, 0.10, 0.08, 0.08, 0.08, 0.08],
+      "category": "door",
+      "appliesTo": "wall"
     },
     {
       "id": "carpet_thin",
       "name": "Thin carpet on hard floor",
-      "alpha": [0.02, 0.03, 0.05, 0.10, 0.30, 0.40]
+      "alpha": [0.02, 0.03, 0.05, 0.10, 0.30, 0.40],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "foam_50",
       "name": "50 mm acoustic foam",
-      "alpha": [0.10, 0.25, 0.60, 0.85, 0.95, 0.98]
+      "alpha": [0.10, 0.25, 0.60, 0.85, 0.95, 0.98],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "mineralwool_panel_50",
       "name": "50 mm fabric-wrapped mineral-wool panel",
-      "alpha": [0.20, 0.55, 0.85, 0.95, 0.90, 0.85]
+      "alpha": [0.20, 0.55, 0.85, 0.95, 0.90, 0.85],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "curtain_medium",
       "name": "Medium curtain (1.5x pleat)",
-      "alpha": [0.07, 0.31, 0.49, 0.75, 0.70, 0.60]
+      "alpha": [0.07, 0.31, 0.49, 0.75, 0.70, 0.60],
+      "category": "furnishing",
+      "appliesTo": "wall"
     }
   ]
 }

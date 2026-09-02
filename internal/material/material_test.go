@@ -46,6 +46,12 @@ func TestV2CarriesEveryV1CoefficientUnchanged(t *testing.T) {
 		if got.Name != want.Name {
 			t.Errorf("material %q: v1 name %q, v2 name %q", want.ID, want.Name, got.Name)
 		}
+		// Taxonomy travels with the material, so v2 must not quietly reclassify
+		// one of the seven either (ADR 0019).
+		if got.Category != want.Category || got.AppliesTo != want.AppliesTo {
+			t.Errorf("material %q: v1 is %s/%s, v2 is %s/%s — v2 must not reclassify a v1 material",
+				want.ID, want.Category, want.AppliesTo, got.Category, got.AppliesTo)
+		}
 	}
 
 	// v1 must also remain exactly seven materials: it is a frozen reference for
@@ -124,8 +130,8 @@ func TestSeedCatalogMatchesThePRDTable(t *testing.T) {
 
 func TestDefaultCatalogHoldsTheResearchedAdditions(t *testing.T) {
 	c := material.Catalog()
-	if got, want := len(c.All()), 46; got != want {
-		t.Fatalf("catalog holds %d materials, want %d (7 from PRD §7 + 39 researched)", got, want)
+	if got, want := len(c.All()), 47; got != want {
+		t.Fatalf("catalog holds %d materials, want %d (7 from PRD §7 + 39 researched + the open aperture)", got, want)
 	}
 	// Spot-check one addition per category against its published row.
 	for id, want := range map[string]octave.Values{
@@ -218,7 +224,8 @@ func TestCatalogIsNotMutableThroughAll(t *testing.T) {
 // override would leak into the next.
 func TestCatalogCallsAreIndependent(t *testing.T) {
 	a, b := material.Catalog(), material.Catalog()
-	if err := a.Upsert(material.Material{ID: "test_only", Name: "T", Alpha: octave.Uniform(0.5)}); err != nil {
+	if err := a.Upsert(material.Material{ID: "test_only", Name: "T", Alpha: octave.Uniform(0.5),
+		Category: material.CategoryPhonoabsorbent, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	if _, ok := b.Get("test_only"); ok {
@@ -233,9 +240,11 @@ func TestLoadJSONOverridesAndAddsMaterials(t *testing.T) {
 	  "version": "site-2026",
 	  "materials": [
 	    {"id": "carpet_thin", "name": "Thin carpet (measured on site)",
-	     "alpha": [0.03, 0.05, 0.08, 0.15, 0.35, 0.45]},
+	     "alpha": [0.03, 0.05, 0.08, 0.15, 0.35, 0.45],
+	     "category": "furnishing", "appliesTo": "floor"},
 	    {"id": "bass_trap_custom", "name": "Custom corner trap",
-	     "alpha": [0.60, 0.70, 0.55, 0.40, 0.35, 0.30]}
+	     "alpha": [0.60, 0.70, 0.55, 0.40, 0.35, 0.30],
+	     "category": "phonoabsorbent", "appliesTo": "all"}
 	  ]
 	}`
 	c, err := material.LoadJSON(strings.NewReader(doc))
@@ -261,9 +270,43 @@ func TestLoadJSONOverridesAndAddsMaterials(t *testing.T) {
 	}
 }
 
+// An override that omits its version would silently inherit the seed's, and the
+// result would then be stamped v2 while being unreproducible from v2 — the exact
+// failure the pinned version exists to prevent (ADR 0004).
+func TestLoadJSONRequiresAnOverrideToDeclareItsVersion(t *testing.T) {
+	const material0 = `{"id":"carpet_thin","name":"Measured","alpha":[0.5,0.5,0.5,0.5,0.5,0.5],` +
+		`"category":"furnishing","appliesTo":"floor"}`
+
+	if _, err := material.LoadJSON(strings.NewReader(`{"materials":[` + material0 + `]}`)); err == nil {
+		t.Fatal("an override with no version was accepted")
+	}
+	if _, err := material.LoadJSON(strings.NewReader(`{"version":"","materials":[` + material0 + `]}`)); err == nil {
+		t.Fatal("an override with an empty version was accepted")
+	}
+
+	c, err := material.LoadJSON(strings.NewReader(`{"version":"site-a","materials":[` + material0 + `]}`))
+	if err != nil {
+		t.Fatalf("an override that declares its version must be accepted: %v", err)
+	}
+	if got := c.Version(); got != "site-a" {
+		t.Errorf("Version() = %q, want %q: the override's version must replace the seed's", got, "site-a")
+	}
+}
+
+// Version guards its nil receiver like Get, All and IDs do. Without it
+// stats.Compute and compare.Compare panic on a nil catalog, and the calculation
+// path never panics (PRD 2.2).
+func TestVersionOnANilSetIsEmpty(t *testing.T) {
+	var s *material.Set
+	if got := s.Version(); got != "" {
+		t.Fatalf("(*Set)(nil).Version() = %q, want the empty string", got)
+	}
+}
+
 func TestLoadJSONDoesNotMutateThePinnedSeed(t *testing.T) {
 	const doc = `{"version":"x","materials":[
-	  {"id":"carpet_thin","name":"changed","alpha":[0.9,0.9,0.9,0.9,0.9,0.9]}]}`
+	  {"id":"carpet_thin","name":"changed","alpha":[0.9,0.9,0.9,0.9,0.9,0.9],
+	   "category":"furnishing","appliesTo":"floor"}]}`
 	if _, err := material.LoadJSON(strings.NewReader(doc)); err != nil {
 		t.Fatalf("LoadJSON: %v", err)
 	}
@@ -274,16 +317,24 @@ func TestLoadJSONDoesNotMutateThePinnedSeed(t *testing.T) {
 }
 
 func TestLoadJSONRejectsInvalidDocuments(t *testing.T) {
+	// Every case but the first declares a version and a taxonomy, so that each is
+	// rejected for the reason it is named after rather than for a missing version
+	// — which TestLoadJSONRequiresAnOverrideToDeclareItsVersion covers on its own
+	// — or a missing category, which TestLoadJSONRejectsAnUnclassifiedMaterial
+	// covers on its own.
+	const tax = `"category":"structural","appliesTo":"all"`
 	cases := []struct{ name, doc string }{
 		{"malformed", `{"materials": [`},
-		{"empty id", `{"materials":[{"id":"","name":"x","alpha":[0,0,0,0,0,0]}]}`},
-		{"alpha above one", `{"materials":[{"id":"x","name":"x","alpha":[1.2,0,0,0,0,0]}]}`},
-		{"negative alpha", `{"materials":[{"id":"x","name":"x","alpha":[-0.1,0,0,0,0,0]}]}`},
-		{"too few bands", `{"materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1]}]}`},
-		{"too many bands", `{"materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1,0.1,0.1,0.1,0.1]}]}`},
-		{"duplicate id", `{"materials":[
-		    {"id":"x","name":"a","alpha":[0.1,0.1,0.1,0.1,0.1,0.1]},
-		    {"id":"x","name":"b","alpha":[0.2,0.2,0.2,0.2,0.2,0.2]}]}`},
+		{"empty id", `{"version":"t","materials":[{"id":"","name":"x","alpha":[0,0,0,0,0,0],` + tax + `}]}`},
+		{"alpha above one", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[1.2,0,0,0,0,0],` + tax + `}]}`},
+		{"negative alpha", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[-0.1,0,0,0,0,0],` + tax + `}]}`},
+		{"too few bands", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1],` + tax + `}]}`},
+		{"too many bands", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1,0.1,0.1,0.1,0.1],` + tax + `}]}`},
+		{"duplicate id", `{"version":"t","materials":[
+		    {"id":"x","name":"a","alpha":[0.1,0.1,0.1,0.1,0.1,0.1],` + tax + `},
+		    {"id":"x","name":"b","alpha":[0.2,0.2,0.2,0.2,0.2,0.2],` + tax + `}]}`},
+		{"unknown field", `{"version":"t","materials":[{"id":"x","name":"x","alpha":[0.1,0.1,0.1,0.1,0.1,0.1],` +
+			tax + `,"colour":"beige"}]}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -297,7 +348,8 @@ func TestLoadJSONRejectsInvalidDocuments(t *testing.T) {
 // alpha == 1.0 is physically meaningful (a perfectly absorbing opening), so it
 // must be accepted even though anything above it is rejected.
 func TestLoadJSONAcceptsFullyAbsorbingMaterial(t *testing.T) {
-	const doc = `{"materials":[{"id":"open_window","name":"Open window","alpha":[1,1,1,1,1,1]}]}`
+	const doc = `{"version":"site","materials":[{"id":"open_window","name":"Open window","alpha":[1,1,1,1,1,1],` +
+		`"category":"window","appliesTo":"wall"}]}`
 	if _, err := material.LoadJSON(strings.NewReader(doc)); err != nil {
 		t.Fatalf("alpha = 1.0 must be accepted, got %v", err)
 	}
@@ -305,10 +357,30 @@ func TestLoadJSONAcceptsFullyAbsorbingMaterial(t *testing.T) {
 
 func TestUpsertValidatesTheMaterial(t *testing.T) {
 	c := material.Catalog()
-	if err := c.Upsert(material.Material{ID: "", Name: "x", Alpha: octave.Uniform(0.1)}); err == nil {
+	full := material.Material{ID: "y", Name: "y", Alpha: octave.Uniform(0.1),
+		Category: material.CategoryStructural, AppliesTo: material.AppliesToAll}
+
+	noID := full
+	noID.ID = ""
+	if err := c.Upsert(noID); err == nil {
 		t.Error("Upsert accepted a material with no id")
 	}
-	if err := c.Upsert(material.Material{ID: "y", Name: "y", Alpha: octave.Uniform(2)}); err == nil {
+	badAlpha := full
+	badAlpha.Alpha = octave.Uniform(2)
+	if err := c.Upsert(badAlpha); err == nil {
 		t.Error("Upsert accepted an out-of-range alpha")
+	}
+	noCategory := full
+	noCategory.Category = ""
+	if err := c.Upsert(noCategory); err == nil {
+		t.Error("Upsert accepted a material with no category")
+	}
+	noAppliesTo := full
+	noAppliesTo.AppliesTo = ""
+	if err := c.Upsert(noAppliesTo); err == nil {
+		t.Error("Upsert accepted a material with no appliesTo")
+	}
+	if err := c.Upsert(full); err != nil {
+		t.Errorf("Upsert rejected a fully specified material: %v", err)
 	}
 }

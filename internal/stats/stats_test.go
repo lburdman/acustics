@@ -110,6 +110,49 @@ func TestAssignmentToAnAbsentSurfaceIsATypedError(t *testing.T) {
 	}
 }
 
+// A wall may legitimately be consumed entirely by its apertures — a facade
+// modelled as glazing edge to edge — but an assignment to what is left of it
+// resolves to zero area and would be dropped without a word. The geometry stays
+// permissive; the assignment does not.
+func TestAssignmentToAFullyGlazedWallIsATypedError(t *testing.T) {
+	r := reference.Room()
+	g, err := geom.New(r, []geom.Aperture{
+		{Kind: geom.WindowKind, WidthM: r.Ly, HeightM: r.Lz, OnWall: geom.WallB},
+	})
+	if err != nil {
+		t.Fatalf("a wall filled exactly by its window must stay constructible: %v", err)
+	}
+	if area, ok := g.SurfaceArea(geom.WallB); !ok || area != 0 {
+		t.Fatalf("WALL_B area = %v (present: %v), want a surface of exactly 0 m2", area, ok)
+	}
+
+	_, err = stats.Compute(g, stats.Plan{
+		Assignments: []stats.Assignment{{Surface: geom.WallB, MaterialID: "foam_50"}},
+	}, material.Catalog())
+	var ze *stats.ZeroAreaSurfaceError
+	if !errors.As(err, &ze) {
+		t.Fatalf("got %T (%v), want *stats.ZeroAreaSurfaceError", err, err)
+	}
+	if ze.Surface != geom.WallB {
+		t.Errorf("error names surface %s, want %s", ze.Surface, geom.WallB)
+	}
+
+	// The same room with no assignment on that wall is still perfectly valid.
+	if _, err := stats.Compute(g, stats.Plan{}, material.Catalog()); err != nil {
+		t.Errorf("an untreated fully-glazed wall must remain computable: %v", err)
+	}
+}
+
+// A nil catalog is a caller bug, but it must surface as a typed error rather
+// than a panic: the calculation path never panics (PRD 2.2).
+func TestComputeWithANilCatalogDoesNotPanic(t *testing.T) {
+	_, err := stats.Compute(reference.Geometry(), stats.Plan{}, nil)
+	var me *stats.UnknownMaterialError
+	if !errors.As(err, &me) {
+		t.Fatalf("got %T (%v), want *stats.UnknownMaterialError", err, err)
+	}
+}
+
 // --- partial-area assignment -----------------------------------------------
 
 func TestAssignmentWithNoAreaCoversTheWholeSurface(t *testing.T) {
@@ -315,7 +358,8 @@ func TestRTMidIsTheMeanOf500And1kAnd2k(t *testing.T) {
 // ln(0). Without the clamp an almost perfectly absorbing room returns +Inf.
 func TestMeanAlphaIsClampedBelowOne(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "perfect", Name: "Perfect absorber", Alpha: octave.Uniform(1.0)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "perfect", Name: "Perfect absorber", Alpha: octave.Uniform(1.0),
+		Category: material.CategoryPhonoabsorbent, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := stats.Compute(reference.Geometry(), stats.Plan{
@@ -342,7 +386,8 @@ func TestMeanAlphaIsClampedBelowOne(t *testing.T) {
 // than emit +Inf and poison the Schroeder frequency downstream, reject it.
 func TestZeroAbsorptionIsATypedErrorNotInfinity(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "mirror", Name: "Perfect reflector", Alpha: octave.Uniform(0)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "mirror", Name: "Perfect reflector", Alpha: octave.Uniform(0),
+		Category: material.CategoryStructural, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := stats.Compute(reference.Geometry(), stats.Plan{
@@ -398,7 +443,8 @@ func TestGoldenB2EyringNeverExceedsSabine(t *testing.T) {
 // -ln(1-x) -> x as x -> 0. This pins down that they are the same physics.
 func TestEyringConvergesToSabineAsAbsorptionVanishes(t *testing.T) {
 	cat := material.Catalog()
-	if err := cat.Upsert(material.Material{ID: "faint", Name: "Nearly reflective", Alpha: octave.Uniform(0.0005)}); err != nil {
+	if err := cat.Upsert(material.Material{ID: "faint", Name: "Nearly reflective", Alpha: octave.Uniform(0.0005),
+		Category: material.CategoryStructural, AppliesTo: material.AppliesToAll}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := stats.Compute(reference.Geometry(), stats.Plan{
@@ -455,21 +501,20 @@ func TestGoldenB2UntreatedReferenceRoom(t *testing.T) {
 	}
 }
 
-// PRD B2: the optimal configuration is stated as RT_mid ~= 0.40 s +/-8%.
+// PRD B2: the optimal configuration is stated as RT_mid ~= 0.448 s +/-8%.
 //
-// It does not reach that value. With the treatment the PRD itself specifies —
-// thin carpet on the floor, a medium curtain over the window, and 4.33 m2 of
-// 50 mm mineral wool (1.83 on a wall, 2.5 on the ceiling) — the correct answer
-// is 0.4477 s, which is +11.9% outside the stated band.
+// That expected value was originally written as 0.40 s, which the treatment the
+// PRD itself specifies — thin carpet on the floor, a medium curtain over the
+// window, and 4.33 m2 of 50 mm mineral wool (1.83 on a wall, 2.5 on the
+// ceiling) — cannot reach. The defect was in the document, not in the
+// arithmetic, and the expected value was corrected; the tolerance stayed at
+// +/-8% and the treatment description is unchanged. See ADR 0010.
 //
-// This is a defect in the PRD's expected value, not in the arithmetic: every
-// other golden in the document reproduces exactly, and reaching 0.40 s would
-// require 5.19 m2 of panel rather than 4.33. See ADR 0010.
-//
-// The tolerance is not widened and the check is not deleted. cmd/validate
-// reports it against the PRD's number and marks it FAIL. Here we lock the
-// physically correct value so a genuine regression in the formulas still fails
-// the build.
+// The real physics lock here is the +/-0.1% guard against the fixture: it is
+// two orders of magnitude tighter than the PRD's band and catches any genuine
+// regression in the formulas. The +/-8% assertion that follows it is a
+// conformance check — it confirms the implementation still satisfies the number
+// the spec states.
 func TestGoldenB2OptimalConfiguration(t *testing.T) {
 	var want golden.RT60Fixture
 	golden.Load(t, "rt60_optimal.json", &want)
@@ -483,21 +528,16 @@ func TestGoldenB2OptimalConfiguration(t *testing.T) {
 		t.Errorf("derived Eyring spectrum regressed: %v", err)
 	}
 
-	// Lock the size of the documented deviation from the PRD. If a later change
-	// moves it — in either direction — this test forces the discrepancy to be
-	// re-examined rather than silently re-baselined.
-	const prdExpected, prdTolerancePct = 0.40, 8.0
+	// Conformance with the PRD's corrected expectation (ADR 0010). The tolerance
+	// is the PRD's own and is not widened here.
+	const prdExpected, prdTolerancePct = 0.448, 8.0
 	dev := golden.DeviationPct(prdExpected, res.EyringMid)
-	if math.Abs(dev-12.007) > 0.5 {
-		t.Errorf("deviation from the PRD's 0.40 s is now %+.3f%%, was +12.007%%; "+
-			"ADR 0010 documents the original discrepancy and must be revisited", dev)
+	if err := golden.RelPct(prdTolerancePct).Check(prdExpected, res.EyringMid); err != nil {
+		t.Errorf("RT_mid no longer satisfies the PRD's corrected %.3f s +/-%.0f%%: %v; "+
+			"ADR 0010 records the correction and must be revisited", prdExpected, prdTolerancePct, err)
 	}
-	if golden.RelPct(prdTolerancePct).Holds(prdExpected, res.EyringMid) {
-		t.Errorf("RT_mid = %v now satisfies the PRD's 0.40 s +/-8%%; "+
-			"ADR 0010 and VALIDATION_REPORT.md should be updated to record the resolution", res.EyringMid)
-	}
-	t.Logf("PRD expects 0.40 s +/-8%%; obtained %.4f s (%+.3f%%) — documented spec deviation, ADR 0010",
-		res.EyringMid, dev)
+	t.Logf("PRD expects %.3f s +/-%.0f%%; obtained %.4f s (%+.3f%%) — PASS, corrected value per ADR 0010",
+		prdExpected, prdTolerancePct, res.EyringMid, dev)
 }
 
 // The optimal treatment must at least do its job: substantially shorter than

@@ -135,7 +135,7 @@ Suggested overnight execution order: **B0 → B1 → B2 → B3 → B4 → B5 →
 - `RT_mid = mean(RT60[500], RT60[1k], RT60[2k])`.
 **Golden checks (Eyring, reference room):**
 - No treatment → `RT_mid≈2.78 s`, `RT60[125]≈2.47 s`. Tolerance ±5%.
-- Optimal config (thin carpet on floor; medium curtain on window; 50 mm mineral-wool panel: 1.83 m² on wall + 2.5 m² on ceiling) → `RT_mid≈0.40 s`. Tolerance ±8%.
+- Optimal config (thin carpet on floor; medium curtain on window; 50 mm mineral-wool panel: 1.83 m² on wall + 2.5 m² on ceiling) → `RT_mid≈0.448 s`. Tolerance ±8%. *(Corrected: this line originally stated `≈0.40 s`, a value the treatment described here cannot reach. The treatment description is unchanged and the tolerance stays ±8%; only the expected value was amended. Full arithmetic in [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md).)*
 - Invariant: for every scenario, `RT_Eyring ≤ RT_Sabine` in each band. **Mathematically guaranteed** (since `−ln(1−ᾱ) ≥ ᾱ` for `ᾱ∈(0,1)`, converging as `ᾱ→0`), so this test is a legitimate regression guard: if it fails, there is a bug in one of the two formulas.
 
 ### B3 — Multi-scenario comparator

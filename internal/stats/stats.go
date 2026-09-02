@@ -12,6 +12,7 @@
 package stats
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/mburdman/acustics/internal/geom"
@@ -43,9 +44,26 @@ type Assignment struct {
 	Surface    geom.SurfaceID `json:"surface"`
 	MaterialID string         `json:"materialId"`
 
-	// AreaM2 is the treated area. Nil means the entire surface. See ADR 0009
-	// for why nil is "all of it" rather than "whatever is left".
+	// AreaM2 is the treated area. Nil means the entire surface, or — when
+	// Position is set — the positioned rectangle's own area. See ADR 0009 for
+	// why nil is "all of it" rather than "whatever is left".
 	AreaM2 *float64 `json:"areaM2,omitempty"`
+
+	// Position is where on the surface the patch sits, as a rectangle in that
+	// surface's own coordinates. It is OPTIONAL, and omitting it means exactly
+	// what it has always meant: the treatment is spread over the surface.
+	//
+	// It takes no part in the statistical result — Sabine and Eyring see area
+	// times alpha and nothing else, which is what makes adding this field
+	// strictly additive at the seam and leaves every existing figure unmoved.
+	// What it feeds is the modal damping, where a panel at a pressure antinode
+	// absorbs far more than the same panel at a node (ADR 0021).
+	//
+	// It may only be given for the six structural surfaces. An opening is not a
+	// face of the room and DOOR aggregates every door the room has, so a
+	// rectangle "on the DOOR surface" names nothing; an opening is already
+	// positioned by its own aperture.
+	Position *geom.Rect `json:"position,omitempty"`
 }
 
 // Area is a convenience constructor for the optional assignment area.
@@ -66,6 +84,12 @@ type SurfaceCoverage struct {
 	Surface    geom.SurfaceID `json:"surface"`
 	MaterialID string         `json:"materialId"`
 	AreaM2     float64        `json:"areaM2"`
+
+	// Position echoes the assignment's rectangle when it carried one, so the
+	// breakdown stays a complete description of what was resolved. It is nil for
+	// an untreated remainder, which by definition is whatever the positioned
+	// patches left over and has no rectangle of its own.
+	Position *geom.Rect `json:"position,omitempty"`
 }
 
 // Result is the statistical answer for one room and plan.
@@ -189,9 +213,24 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 		if _, ok := cat.Get(a.MaterialID); !ok {
 			return nil, &UnknownMaterialError{ID: a.MaterialID, Surface: a.Surface}
 		}
+		// The surface exists but has nothing to treat, so every path below would
+		// resolve this assignment to zero area and drop it. See
+		// ZeroAreaSurfaceError for why that is refused rather than absorbed.
+		if surfaceArea <= 0 {
+			return nil, &ZeroAreaSurfaceError{Surface: a.Surface, Index: i}
+		}
 
-		area := surfaceArea // nil AreaM2 means the whole surface
-		if a.AreaM2 != nil {
+		if err := validatePosition(g.Room(), a, i); err != nil {
+			return nil, err
+		}
+
+		// nil AreaM2 means the whole surface — or, when the assignment says
+		// where it sits, the area of the rectangle it named. A caller who has
+		// drawn a rectangle has already stated the area twice over, and making
+		// them repeat it is how the two drift apart.
+		area := surfaceArea
+		switch {
+		case a.AreaM2 != nil:
 			area = *a.AreaM2
 			if math.IsNaN(area) || math.IsInf(area, 0) || area < 0 {
 				return nil, &AssignmentError{
@@ -200,12 +239,15 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 					Reason:  "areaM2 must be a non-negative finite number",
 				}
 			}
+		case a.Position != nil:
+			area = a.Position.AreaM2()
 		}
 		if area == 0 {
 			continue // a zero-area assignment is a no-op, not an error
 		}
 		assigned[a.Surface] = append(assigned[a.Surface], SurfaceCoverage{
 			Surface: a.Surface, MaterialID: a.MaterialID, AreaM2: area,
+			Position: a.Position,
 		})
 	}
 
@@ -240,6 +282,44 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 		out = append(out, SurfaceCoverage{Surface: s.ID, MaterialID: base, AreaM2: remainder})
 	}
 	return out, nil
+}
+
+// validatePosition checks an assignment's optional rectangle against the surface
+// it names.
+//
+// It is checked here, at the edge of the calculation, rather than where the
+// rectangle is eventually integrated: a position that hangs off its wall is a
+// client mistake and deserves the 400 that every other malformed assignment
+// gets, not a strange number in one mode's damping.
+func validatePosition(r geom.Room, a Assignment, index int) error {
+	if a.Position == nil {
+		return nil
+	}
+	f, err := r.Frame(a.Surface)
+	if err != nil {
+		return &AssignmentError{
+			Index:   index,
+			Surface: a.Surface,
+			Reason:  "position may only be given for a floor, a ceiling or a wall: an opening is positioned by its own aperture",
+		}
+	}
+	if !a.Position.Valid() {
+		return &AssignmentError{
+			Index:   index,
+			Surface: a.Surface,
+			Reason:  "position must have finite non-negative offsets and a strictly positive width and height",
+		}
+	}
+	if !f.Contains(*a.Position) {
+		return &AssignmentError{
+			Index:   index,
+			Surface: a.Surface,
+			Reason: fmt.Sprintf("position runs to %.4f x %.4f m on a surface that is %.4f x %.4f m",
+				a.Position.OffsetM+a.Position.WidthM, a.Position.SillM+a.Position.HeightM,
+				f.USpanM, f.VSpanM),
+		}
+	}
+	return nil
 }
 
 // baseMaterialFor returns the material an untreated remainder of this surface

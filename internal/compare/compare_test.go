@@ -89,6 +89,18 @@ func TestEmptyScenarioListIsAnEmptyTableNotAnError(t *testing.T) {
 	}
 }
 
+// A nil catalog is a caller bug, but Compare reads its version before any
+// scenario runs, so it must not be a panic: the calculation path never panics
+// (PRD 2.2).
+func TestCompareWithANilCatalogDoesNotPanic(t *testing.T) {
+	_, err := compare.Compare(reference.Geometry(),
+		[]compare.Scenario{{Name: "untreated", Plan: reference.Untreated()}}, nil)
+	var ue *stats.UnknownMaterialError
+	if !errors.As(err, &ue) {
+		t.Fatalf("got %T (%v), want *stats.UnknownMaterialError", err, err)
+	}
+}
+
 // A failing scenario must say which one it was: in a table of ten
 // configurations, "unknown material" alone is not actionable.
 func TestAFailingScenarioIsReportedWithItsNameAndIndex(t *testing.T) {

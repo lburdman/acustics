@@ -33,7 +33,6 @@ make rt        # print the reference room's RT60 per octave band
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080
-make figure    # redraw docs/modal-distribution.svg from the mode census
 make ci        # lint + build + test + validate, exactly what CI runs
 ```
 
@@ -93,7 +92,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0015 were added as the decisions were made, not
+   first line of code; 0007–0016 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.
@@ -102,10 +101,12 @@ Read these three documents in order; they answer different questions.
 the one-glance answer to "is this still correct", with obtained versus expected
 for every golden check the PRD names.
 
-**Current state: 78 gating checks, 77 passing, 1 failing.** The failure is a
-defect in the PRD's expected value for one scenario, not in the code — the
-arithmetic is in [ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md) and the
-tolerance was not widened to hide it.
+**Current state: 78 gating checks, 78 passing, 0 failing.** The one
+long-standing failure was a defect in the PRD's expected value for the B2
+optimal scenario, not in the code; it was resolved by correcting that value —
+the arithmetic is in
+[ADR 0010](docs/adr/0010-b2-optimal-golden-deviation.md) and no tolerance was
+widened to obtain the pass.
 
 ## Scope
 
@@ -152,13 +153,13 @@ are recorded and an ADR explains which one is wrong.
 The material catalog is versioned and pinned
 ([ADR 0004](docs/adr/0004-octave-band-vector-and-pinned-catalog.md)) because
 every RT60 golden is the arithmetic consequence of its α values. `v2` is the
-default — 46 materials — and `v1`, the PRD §7 seven, stays frozen and embedded so
+default — 47 materials — and `v1`, the PRD §7 seven, stays frozen and embedded so
 results recorded against it remain reproducible. A test asserts that v2 carries
 every v1 coefficient unchanged, which is what lets the catalog grow without any
 golden silently measuring a different room
 ([ADR 0014](docs/adr/0014-catalog-v2-researched-materials.md)).
 
-Provenance for all 46 materials — publication, measurement standard, and every
+Provenance for all 47 materials — publication, measurement standard, and every
 clamped value — is in [`docs/CATALOG_SOURCES.md`](docs/CATALOG_SOURCES.md). No
 coefficient was interpolated, estimated or invented.
 

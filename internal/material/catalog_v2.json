@@ -11,7 +11,9 @@
         0.02,
         0.02,
         0.03
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "glass_single",
@@ -23,7 +25,9 @@
         0.12,
         0.07,
         0.04
-      ]
+      ],
+      "category": "window",
+      "appliesTo": "wall"
     },
     {
       "id": "door_wood",
@@ -35,7 +39,9 @@
         0.08,
         0.08,
         0.08
-      ]
+      ],
+      "category": "door",
+      "appliesTo": "wall"
     },
     {
       "id": "carpet_thin",
@@ -47,7 +53,9 @@
         0.1,
         0.3,
         0.4
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "foam_50",
@@ -59,7 +67,9 @@
         0.85,
         0.95,
         0.98
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "mineralwool_panel_50",
@@ -71,7 +81,9 @@
         0.95,
         0.9,
         0.85
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "curtain_medium",
@@ -83,7 +95,9 @@
         0.75,
         0.7,
         0.6
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "wall"
     },
     {
       "id": "concrete_bare",
@@ -95,7 +109,9 @@
         0.03,
         0.04,
         0.07
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "concrete_block_porous",
@@ -107,7 +123,9 @@
         0.08,
         0.14,
         0.2
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "wall"
     },
     {
       "id": "concrete_block_painted",
@@ -119,7 +137,9 @@
         0.07,
         0.09,
         0.08
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "wall"
     },
     {
       "id": "brick_bare",
@@ -131,7 +151,9 @@
         0.04,
         0.05,
         0.07
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "wall"
     },
     {
       "id": "brick_painted",
@@ -143,7 +165,9 @@
         0.02,
         0.02,
         0.03
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "wall"
     },
     {
       "id": "plasterboard_studs",
@@ -155,7 +179,9 @@
         0.04,
         0.07,
         0.09
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "wood_panelling",
@@ -167,7 +193,9 @@
         0.1,
         0.1,
         0.12
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "plywood_panel",
@@ -179,7 +207,9 @@
         0.09,
         0.1,
         0.11
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "marble_tile",
@@ -191,7 +221,9 @@
         0.01,
         0.02,
         0.02
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "vinyl_on_concrete",
@@ -203,7 +235,9 @@
         0.03,
         0.03,
         0.02
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "floor"
     },
     {
       "id": "plaster_gypsum_ceiling",
@@ -215,7 +249,9 @@
         0.05,
         0.04,
         0.03
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "all"
     },
     {
       "id": "carpet_heavy",
@@ -227,7 +263,9 @@
         0.37,
         0.6,
         0.65
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "carpet_thick_underlay",
@@ -239,7 +277,9 @@
         0.69,
         0.71,
         0.73
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "wood_floor_joists",
@@ -251,7 +291,9 @@
         0.07,
         0.06,
         0.07
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "floor"
     },
     {
       "id": "parquet_concrete",
@@ -263,7 +305,9 @@
         0.06,
         0.06,
         0.07
-      ]
+      ],
+      "category": "structural",
+      "appliesTo": "floor"
     },
     {
       "id": "cork_tiles_25",
@@ -275,7 +319,9 @@
         0.55,
         0.6,
         0.55
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "all"
     },
     {
       "id": "glass_double",
@@ -287,7 +333,9 @@
         0.03,
         0.02,
         0.02
-      ]
+      ],
+      "category": "window",
+      "appliesTo": "wall"
     },
     {
       "id": "glass_plate_6",
@@ -299,7 +347,9 @@
         0.03,
         0.02,
         0.02
-      ]
+      ],
+      "category": "window",
+      "appliesTo": "wall"
     },
     {
       "id": "mineralwool_panel_25",
@@ -311,7 +361,9 @@
         0.77,
         0.95,
         1.0
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "mineralwool_panel_100",
@@ -323,7 +375,9 @@
         0.96,
         1.0,
         1.0
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "glasswool_board_50",
@@ -335,7 +389,9 @@
         1.0,
         1.0,
         0.98
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "foam_25",
@@ -347,7 +403,9 @@
         0.68,
         0.94,
         1.0
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "foam_100",
@@ -359,7 +417,9 @@
         1.0,
         1.0,
         1.0
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "melamine_foam_20",
@@ -371,7 +431,9 @@
         0.69,
         0.84,
         0.87
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "polyester_panel_25",
@@ -383,7 +445,9 @@
         1.0,
         1.0,
         0.95
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "polyester_panel_50",
@@ -395,7 +459,9 @@
         1.0,
         1.0,
         1.0
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "perforated_panel_absorber",
@@ -407,7 +473,9 @@
         0.5,
         0.4,
         0.3
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "woodwool_board_25",
@@ -419,7 +487,9 @@
         0.65,
         0.95,
         0.85
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "woodwool_board_35",
@@ -431,7 +501,9 @@
         0.85,
         0.85,
         0.9
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "bass_trap_membrane",
@@ -443,7 +515,9 @@
         0.09,
         0.09,
         0.09
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "panel_absorber_airgap",
@@ -455,7 +529,9 @@
         0.66,
         0.88,
         0.88
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "all"
     },
     {
       "id": "ceiling_tile_mineral",
@@ -467,7 +543,9 @@
         0.97,
         0.96,
         0.93
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "ceiling"
     },
     {
       "id": "ceiling_tile_glasswool",
@@ -479,7 +557,9 @@
         0.9,
         1.0,
         0.95
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "ceiling"
     },
     {
       "id": "ceiling_gypsum_perforated",
@@ -491,7 +571,9 @@
         0.8,
         0.65,
         0.45
-      ]
+      ],
+      "category": "phonoabsorbent",
+      "appliesTo": "ceiling"
     },
     {
       "id": "curtain_heavy",
@@ -503,7 +585,9 @@
         0.72,
         0.7,
         0.65
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "wall"
     },
     {
       "id": "curtain_light",
@@ -515,7 +599,9 @@
         0.17,
         0.24,
         0.35
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "wall"
     },
     {
       "id": "seat_upholstered_empty",
@@ -527,7 +613,9 @@
         0.84,
         0.82,
         0.7
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "seat_upholstered_occupied",
@@ -539,7 +627,9 @@
         0.97,
         0.93,
         0.85
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
     },
     {
       "id": "pew_wood_occupied",
@@ -551,7 +641,23 @@
         0.86,
         0.91,
         0.86
-      ]
+      ],
+      "category": "furnishing",
+      "appliesTo": "floor"
+    },
+    {
+      "id": "aperture_open",
+      "name": "Open aperture (free field)",
+      "alpha": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "category": "aperture",
+      "appliesTo": "wall"
     }
   ]
 }

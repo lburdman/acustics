@@ -62,7 +62,13 @@ travel together because one determines the other.
 | untreated RT_mid | 2.783518 s | **2.785486 s** | 2.78 ±5% | PASS, +0.197% |
 | untreated RT60[125] | 2.474283 s | **2.476025 s** | 2.47 ±5% | PASS, +0.244% |
 | carpet + 6 panels RT_mid | 0.535673 s | **0.536051 s** | — | — |
-| optimal RT_mid | 0.447710 s | **0.448027 s** | 0.40 ±8% | **FAIL**, +12.007% |
+| optimal RT_mid | 0.447710 s | **0.448027 s** | 0.40 ±8% | **FAIL**, +12.007% [†] |
+
+[†] *Update: this FAIL was the state at the time of writing. It was subsequently
+resolved by correcting §B2's expected value to 0.448 s, with the ±8% tolerance
+unchanged — see [ADR 0010](0010-b2-optimal-golden-deviation.md). Note that both
+constants in this row round to 0.448, so the corrected spec value holds either
+way.*
 
 - **The agreement with pyroomacoustics is now essentially exact.** Expected bias
   drops from +0.0707% to **zero**, and the measured residual is 1.07e-6 relative
@@ -73,7 +79,9 @@ travel together because one determines the other.
   unreachable "optimal" target is now missed by +12.007% instead of +11.93%, and
   the panel area needed to reach 0.40 s is 5.20 m² rather than 5.19 m². The
   defect is the PRD's expected value either way; the change makes it marginally
-  worse because the correct constant gives *longer* decays.
+  worse because the correct constant gives *longer* decays. *(Update: ADR 0010
+  has since been resolved by correcting the PRD's expected value to 0.448 s. The
+  panel-area alternative was not taken.)*
 - **Temperature now affects RT60**, exactly inversely in c, and a test asserts
   that relationship rather than merely that the number moved. The default path
   is unchanged: with no temperature supplied, c is still exactly 343.

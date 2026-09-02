@@ -22,6 +22,16 @@ import (
 // generous and still refuses a body designed to exhaust memory.
 const MaxBodyBytes = 1 << 20
 
+// MaxFMaxHz is the highest enumeration ceiling a request may ask for. 20 kHz is
+// the top of human hearing, so a modal analysis above it is not a meaningful
+// acoustic question, and rejecting it here costs one float comparison.
+//
+// It is the cheapest of the guards and not the load-bearing one. The mode count
+// depends on the room's volume as much as on the ceiling, so a large enough room
+// under this limit still enumerates too much; [modal.MaxModes] is what actually
+// bounds the work.
+const MaxFMaxHz = 20000.0
+
 // Server routes HTTP requests to a [engine.CalcEngine].
 type Server struct {
 	engine engine.CalcEngine
@@ -90,8 +100,10 @@ func (s *Server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 		ModeCounts:      res.ModeCounts,
 		Overlaps:        res.Overlaps,
 		Proportion:      res.Proportion,
+		ModeDamping:     res.ModeDamping,
 		Surfaces:        res.Surfaces,
 		Breakdown:       res.Breakdown,
+		Placements:      res.Placements,
 		CatalogVersion:  res.CatalogVersion,
 		SpeedOfSoundMps: res.SpeedOfSoundMps,
 		FMaxHz:          res.FMaxHz,
@@ -149,7 +161,13 @@ func (s *Server) handleMaterials(w http.ResponseWriter, r *http.Request) {
 	for _, m := range res.Materials {
 		alpha := make([]float64, octave.Count)
 		copy(alpha, m.Alpha[:])
-		out.Materials = append(out.Materials, MaterialDTO{ID: m.ID, Name: m.Name, Alpha: alpha})
+		out.Materials = append(out.Materials, MaterialDTO{
+			ID:        m.ID,
+			Name:      m.Name,
+			Alpha:     alpha,
+			Category:  string(m.Category),
+			AppliesTo: string(m.AppliesTo),
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -236,6 +254,11 @@ func validateFMax(fMaxHz float64) error {
 		return badRequest(CodeInvalidFMax,
 			fmt.Sprintf("fMaxHz must be a positive finite frequency, got %v", fMaxHz),
 			map[string]any{"fMaxHz": fMaxHz})
+	}
+	if fMaxHz > MaxFMaxHz {
+		return badRequest(CodeInvalidFMax,
+			fmt.Sprintf("fMaxHz must not exceed %v Hz, the top of human hearing, got %v", MaxFMaxHz, fMaxHz),
+			map[string]any{"fMaxHz": fMaxHz, "limitHz": MaxFMaxHz})
 	}
 	return nil
 }

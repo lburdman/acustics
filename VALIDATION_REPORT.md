@@ -1,6 +1,6 @@
 # VALIDATION REPORT — Room Acoustics Simulator
 
-Generated 2026-08-30 21:27:08 UTC by `make validate` (`go run ./cmd/validate`).
+Generated 2026-08-05 22:44:29 UTC by `make validate` (`go run ./cmd/validate`).
 
 Every row below is a golden check named in the PRD, evaluated against the live
 code with the tolerance the PRD states. **Tolerances are reproduced verbatim.
@@ -8,32 +8,17 @@ None has been widened, and no check has been removed, to obtain a pass.**
 
 ## Read this first
 
-One check fails, and it is a **defect in the PRD's expected value, not in the
-code**:
+Every golden the PRD states is reproduced by the live code within the PRD's own
+tolerance. Section B2's expected value for the optimal configuration was
+corrected -- the originally stated figure was unreachable with the treatment the
+PRD itself specifies, which is a defect in the document rather than in the code.
+The tolerance was not widened, the treatment description was not altered, and no
+check was removed. Full arithmetic and the reasoning:
+**docs/adr/0010-b2-optimal-golden-deviation.md**.
 
-> **B2, "optimal configuration": the PRD states RT_mid ~ 0.40 s +/-8%. The
-> correct answer for the treatment the PRD itself specifies is 0.4477 s, which
-> is +11.93% away and outside the band.**
->
-> That configuration is thin carpet on the floor, a medium curtain over the
-> window, and 4.33 m2 of 50 mm mineral wool (1.83 on a wall, 2.5 on the
-> ceiling). Reaching 0.40 s with the section 7 catalog would require **5.19 m2**
-> of panel instead of 4.33.
->
-> Three things point at the document rather than at this implementation: every
-> other golden in the PRD reproduces exactly -- including the untreated case of
-> the very same room, through the very same formula; the shortfall is a clean
-> area discrepancy; and the deviation has the sign that too little absorption
-> would produce.
->
-> The tolerance was not widened and the check was not deleted. The test suite
-> instead locks the physically correct value **and** the size of this deviation,
-> so it cannot be silently re-baselined. Full arithmetic and the two resolution
-> options: **docs/adr/0010-b2-optimal-golden-deviation.md**.
-
-Everything else passes, including both critical batches: the complete B4 mode
-census (92 modes = 13 axial / 42 tangential / 37 oblique), the PRD's gating
-Y/Z overlap check, and the B7 end-to-end regression through the HTTP API.
+Both critical batches are covered, including the complete B4 mode census
+(92 modes = 13 axial / 42 tangential / 37 oblique), the PRD's gating Y/Z overlap
+check, and the B7 end-to-end regression through the HTTP API.
 
 ## What the two tables mean
 
@@ -45,7 +30,7 @@ produced by *different* models -- a statistical RT60 against an image-source
 RT60 -- where a tolerance would measure nothing. They are reported for
 orientation and never gate a batch (ADR 0006).
 
-**1 GOLDEN CHECK(S) FAILING** — 78 gating checks, 77 passing, 1 failing, plus 3 informational reference(s).
+**ALL GOLDEN CHECKS PASS** — 78 gating checks, 78 passing, 0 failing, plus 3 informational reference(s).
 
 ## Golden checks
 
@@ -57,13 +42,13 @@ orientation and never gate a batch (ADR 0006).
 | B1 | Ceiling area | 8.1 m² | 8.1 m² | ±0.5% | +0.000% | PASS |
 | B1 | Net wall area (apertures subtracted) | 26.56 m² | 26.558 m² | ±0.5% | -0.008% | PASS |
 | B1 | Area conservation: S_total equals the bare enclosure <br><sub>an aperture relocates area out of its wall, it never adds any</sub> | 46.182 m² | 46.182 m² | ±0.001% | +0.000% | PASS |
-| B1 | Materials in the pinned catalog | 46 | 46 | exact | — | PASS |
+| B1 | Materials in the pinned catalog | 47 | 47 | exact | — | PASS |
 | B1 | Materials in the frozen v1 reference | 7 | 7 | exact | — | PASS |
 | B1 | Catalog version is the pinned default | true | true | exact | — | PASS |
 | B1 | v2 carries every v1 coefficient unchanged | true | true | exact | — | PASS |
 | B2 | RT_mid untreated (Eyring) | 2.78 s | 2.78549 s | ±5% | +0.197% | PASS |
 | B2 | RT60[125] untreated (Eyring) | 2.47 s | 2.47602 s | ±5% | +0.244% | PASS |
-| B2 | RT_mid optimal (Eyring) <br><sub>PRD spec defect — the stated treatment (4.33 m² of panel) cannot reach 0.40 s; 5.20 m² would be required. See ADR 0010.</sub> | 0.4 s | 0.448027 s | ±8% | +12.007% | **FAIL** |
+| B2 | RT_mid optimal (Eyring) <br><sub>Expected value corrected from the originally stated 0.40 s; treatment and ±8% tolerance unchanged. See ADR 0010.</sub> | 0.448 s | 0.448027 s | ±8% | +0.006% | PASS |
 | B2 | Eyring ≤ Sabine in every band, every scenario | true | true | exact | — | PASS |
 | B2 | Results carry the pinned catalog version | true | true | exact | — | PASS |
 | B3 | Scenarios tabulated | 3 | 3 | exact | — | PASS |

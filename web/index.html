@@ -4,103 +4,403 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Room Acoustics</title>
-<!--
-  Deliberately plain (PRD §B8: "understandable, nothing more"). No framework, no
-  build step, no dependencies. One file, served statically by cmd/server.
+<meta name="description" content="What a rectangular room does to sound: its standing waves, drawn in three dimensions and left to decay at the room's own rate, and the reverberation time above the Schroeder frequency.">
 
-  The one thing worth care here is the mode heatmap. It renders the standing-wave
-  pressure field on a FIXED [-1, 1] colour scale, never rescaled to the field's
-  own range — see ADR 0012. A mode whose cut plane lands on a node is genuinely
-  flat zero, and the page says so rather than showing invented contrast.
+<!--
+  Every number on this page is computed by the Go core and fetched over the API.
+  Nothing here is illustrated. The one quantity evaluated in the browser is the
+  standing-wave field itself, p = cos(nx*pi*x/Lx)*cos(ny*pi*y/Ly)*cos(nz*pi*z/Lz),
+  copied from internal/modal/field.go: cos, not sin, endpoints inclusive, because
+  rigid walls are pressure antinodes (ADR 0003). Everything else - frequencies,
+  RT60, tau, bandwidth, the Schroeder frequency, mode type, overlap flags - comes
+  off the wire.
+
+  The render is three-dimensional and animated, which supersedes ADR 0003's render
+  consequence and nothing else in it. See
+  docs/adr/0018-standing-wave-rendered-in-three-dimensions.md.
 -->
+
+<!-- Inline data URI: no network request, and no 404 on /favicon.ico. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23D7DEDA'/%3E%3Ccircle cx='9' cy='16' r='5.5' fill='%23A8630A'/%3E%3Ccircle cx='23' cy='16' r='5.5' fill='%234F4CD6'/%3E%3C/svg%3E">
+
+<link rel="preload" href="fonts/ibmplexmono-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/archivo-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+
+<script type="importmap">
+{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}
+</script>
 </head>
 <body>
 
-<h1>Room Acoustics</h1>
-<p class="lede">
-  Reverberation time and modal analysis for a rectangular room.
-  Below the <b>Schröder frequency</b> read the modes; above it read the RT60.
-  The two are different physical models and are never blended.
-</p>
+<a class="skip-link" href="#rail">Skip to the controls</a>
 
-<section>
-  <h2>Room</h2>
-  <form id="room-form">
-    <div class="row">
-      <label>Length L<sub>x</sub> (m) <input type="number" id="lx" value="3.0" step="0.01" min="0.1"></label>
-      <label>Width L<sub>y</sub> (m) <input type="number" id="ly" value="2.7" step="0.01" min="0.1"></label>
-      <label>Height L<sub>z</sub> (m) <input type="number" id="lz" value="2.63" step="0.01" min="0.1"></label>
+<header class="topbar">
+  <span class="wordmark">Room acoustics</span>
+  <p class="chip" id="status-chip" role="status" aria-live="polite">Loading&#8230;</p>
+</header>
+
+<main>
+
+  <div class="workbench">
+
+    <!-- ── The stage ─────────────────────────────────────────────────────── -->
+    <section class="stage-col" aria-labelledby="stage-heading">
+      <h2 class="sr-only" id="stage-heading">The room and its standing wave</h2>
+      <div class="stage">
+
+        <div class="stage-frame">
+          <canvas id="stage-canvas" role="img" tabindex="0"
+                  aria-keyshortcuts="ArrowLeft ArrowRight"
+                  aria-label="The room, waiting for its first analysis."></canvas>
+
+          <!-- The view rotator, in the top-right of the frame. Every wall letter
+               sits in the LOWER half: the room is framed to its bounding sphere
+               with a 12% margin and the letters stand clear of the footprint on
+               the floor plane, so the top corners are the only part of the frame
+               nothing is ever drawn in. The mode readout is outside the frame
+               entirely, below it. -->
+          <div class="viewswitch" role="group" aria-label="Stage view">
+            <button type="button" class="viewswitch-arrow" id="btn-view-prev"
+                    aria-label="Previous view">&lsaquo;</button>
+            <span class="viewswitch-face">
+              <span class="viewswitch-name mono" id="view-name">Room</span>
+              <span class="viewswitch-ticks" id="view-ticks" aria-hidden="true"></span>
+            </span>
+            <button type="button" class="viewswitch-arrow" id="btn-view-next"
+                    aria-label="Next view">&rsaquo;</button>
+          </div>
+          <!-- Absolutely positioned, so a view that needs a word to be read gets
+               one without the sticky stage growing a row for it. -->
+          <p class="viewswitch-note mono" id="view-note" aria-hidden="true" hidden></p>
+          <p class="sr-only" id="view-status" role="status" aria-live="polite"></p>
+
+          <!-- The Sum view's time scrub. It sits in the frame rather than in the
+               layout for the same reason the note above does: the sticky stage's
+               height is budgeted to the pixel at 1180px and cannot grow a row
+               for a control only one of five views uses. Placed before the error
+               card so the card paints over it — a stale picture has nothing
+               worth scrubbing. -->
+          <div class="scrub" id="scrub" hidden>
+            <label for="scrub-range" class="scrub-label mono">Time after the strike</label>
+            <input type="range" id="scrub-range" min="0" max="1000" value="0" step="1"
+                   aria-describedby="scrub-readout">
+            <p class="scrub-readout mono" id="scrub-readout" role="status" aria-live="off"></p>
+          </div>
+
+          <div class="stage-fallback" id="stage-fallback" hidden>
+            <svg viewBox="0 0 240 160" aria-hidden="true" class="iso">
+              <g fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M40 118 L40 54 L120 20 L200 54 L200 118 L120 152 Z"></path>
+                <path d="M40 54 L120 88 L200 54"></path>
+                <path d="M120 88 L120 152"></path>
+              </g>
+            </svg>
+            <p>This browser can&#8217;t draw the 3D room. Every number below is unaffected.</p>
+          </div>
+
+          <div class="stage-error errorcard" id="stage-error" hidden>
+            <h3 id="stage-error-title">Can&#8217;t compute this room</h3>
+            <p id="stage-error-body"></p>
+            <button type="button" class="text-button" id="stage-error-retry">Try again</button>
+          </div>
+        </div>
+
+        <!-- The sentence that explains the key sits inside the key, so the two
+             share one band instead of stacking into two. As its own row it cost
+             the room ~45px of height at every desktop size. -->
+        <div class="legend" id="legend-pressure">
+          <span class="legend-end mono">&minus;1</span>
+          <span class="legend-ramp" aria-hidden="true"></span>
+          <span class="legend-end mono">+1</span>
+          <span class="legend-note" id="legend-note">fixed scale &mdash; never rescaled to the field</span>
+          <p class="legend-words" id="legend-words">
+            Bronze is positive pressure, compression. Ultramarine is negative
+            pressure, rarefaction. The page&#8217;s own colour is zero.
+          </p>
+        </div>
+
+        <!-- The Absorption view's own key. A second quantity needs a second
+             scale, and sharing the pressure ramp would put two meanings on one
+             pair of hues. The stops are the real transfer function, not a smooth
+             gradient: the ramp is cube-root, so 0.01 is already a fifth of the
+             way along it. -->
+        <div class="legend" id="legend-absorption" hidden>
+          <span class="legend-end mono">0</span>
+          <span class="legend-ramp legend-ramp-absorption" aria-hidden="true"></span>
+          <span class="legend-end mono">1</span>
+          <span class="legend-note" id="legend-absorption-note">absolute scale &mdash; never rescaled to the room</span>
+          <p class="legend-words">
+            Ink is absorbed power per unit area, &alpha;&thinsp;&middot;&thinsp;|&psi;|&sup2;,
+            on a fixed 0&ndash;1 scale. 1 is a perfect absorber standing at a pressure
+            antinode &mdash; an open aperture in a corner. The ramp is cube&#8209;root,
+            so bare structure at &alpha;&nbsp;0.01 still shows. The page&#8217;s own
+            colour is a patch absorbing nothing.
+          </p>
+        </div>
+
+        <!-- The selected mode and the controls that act on it share one row at
+             desktop widths: two stacked full-width bands cost the room 56px of
+             height it can be drawn in. -->
+        <div class="stage-foot">
+          <div class="readout" id="mode-readout">
+            <p class="readout-line mono" id="readout-mode">&mdash;</p>
+            <p class="readout-line mono" id="readout-damping">&mdash;</p>
+          </div>
+
+          <div class="stage-actions">
+            <button type="button" class="button" id="btn-play">Pause</button>
+            <button type="button" class="button" id="btn-strike">Strike again</button>
+            <button type="button" class="button" id="btn-reset-view">Reset view</button>
+          </div>
+        </div>
+
+        <figure class="ruler" id="decay-ruler" hidden>
+          <svg viewBox="0 0 200 44" width="200" height="44" aria-hidden="true" id="decay-ruler-svg"></svg>
+          <figcaption class="mono" id="decay-ruler-caption"></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ── The rail ──────────────────────────────────────────────────────── -->
+    <div class="rail" id="rail">
+
+      <section class="block" aria-labelledby="geometry-heading">
+        <p class="eyebrow mono">GEOMETRY &middot; exact</p>
+        <!-- No forced breaks: the display face is condensed enough to set this
+             in two lines at desktop and three on a phone, and the hard breaks
+             cost four lines and ~400px of the first screen at 1600px. -->
+        <h1 id="geometry-heading">See what your room does to sound.</h1>
+        <p class="lead">
+          Enter the dimensions, choose what the surfaces are made of, and watch
+          the room&#8217;s own resonances build and die. Everything here is
+          computed.
+        </p>
+
+        <h3 class="rule-heading">Dimensions</h3>
+        <div class="fields" id="dimension-fields">
+          <div class="field">
+            <label for="in-lx">Length L<sub>x</sub></label>
+            <div class="field-row">
+              <input type="number" id="in-lx" value="3.00" step="0.01" min="0.1" inputmode="decimal">
+              <span class="unit mono">m</span>
+            </div>
+            <input type="range" id="rng-lx" min="0.5" max="12" step="0.01" value="3.00"
+                   aria-label="Length in metres, coarse" aria-valuetext="3.00 metres">
+          </div>
+          <div class="field">
+            <label for="in-ly">Width L<sub>y</sub></label>
+            <div class="field-row">
+              <input type="number" id="in-ly" value="2.70" step="0.01" min="0.1" inputmode="decimal">
+              <span class="unit mono">m</span>
+            </div>
+            <input type="range" id="rng-ly" min="0.5" max="12" step="0.01" value="2.70"
+                   aria-label="Width in metres, coarse" aria-valuetext="2.70 metres">
+          </div>
+          <div class="field">
+            <label for="in-lz">Height L<sub>z</sub></label>
+            <div class="field-row">
+              <input type="number" id="in-lz" value="2.63" step="0.01" min="0.1" inputmode="decimal">
+              <span class="unit mono">m</span>
+            </div>
+            <input type="range" id="rng-lz" min="0.5" max="12" step="0.01" value="2.63"
+                   aria-label="Height in metres, coarse" aria-valuetext="2.63 metres">
+          </div>
+          <div class="field">
+            <label for="in-fmax">Modal ceiling</label>
+            <div class="field-row">
+              <input type="number" id="in-fmax" value="300" step="10" min="20" inputmode="numeric">
+              <span class="unit mono">Hz</span>
+            </div>
+            <p class="hint" id="fmax-hint">
+              How high to enumerate modes. Above the Schr&ouml;der frequency they
+              stop being separate events.
+            </p>
+          </div>
+        </div>
+        <div class="errorcard" id="dimension-error" hidden></div>
+
+        <h3 class="rule-heading">Objects</h3>
+        <p class="empty" id="objects-empty" hidden>
+          Nothing in this room but its six surfaces. A bare room is a legitimate
+          room &mdash; add a door, a window or a phonoabsorbent if yours has one.
+        </p>
+        <div class="stage-actions">
+          <button type="button" class="button" id="btn-add-door">+ Add a door</button>
+          <button type="button" class="button" id="btn-add-window">+ Add a window</button>
+          <button type="button" class="button" id="btn-add-phonoabsorbent">+ Add a phonoabsorbent</button>
+        </div>
+        <!-- Step two of adding an object: which surface it goes on. Drawn by
+             the rail from the surfaces that category can live on. -->
+        <div id="object-picker" role="group" aria-labelledby="object-picker-title" hidden></div>
+        <p class="note" id="objects-notice" hidden></p>
+        <div class="errorcard" id="aperture-error" hidden></div>
+        <div class="note-stack">
+          <p class="note">
+            Every object opens in the panel of the surface it belongs to, under
+            Surfaces below. All three are sized the same way &mdash; width and
+            height in metres &mdash; and all three can be moved around the
+            surface they sit on. Size is what is modelled. Position is only
+            drawn.
+          </p>
+          <p class="note">
+            For a door or a window that is honest twice over. Open area is what
+            is modelled &mdash; not the swing, not the position &mdash; because
+            an opening really does absorb by its area alone, whatever it faces
+            and however it is hung.
+          </p>
+          <p class="note">
+            For a phonoabsorbent it is a <em>simplification</em>, and worth
+            knowing before you trust it. Absorption reaches these numbers
+            through one room-wide reverberation time, so a panel counts its
+            square metres and nothing else: drag it into a corner and not one
+            figure on this page will move. A real room does not work that way.
+            How much a panel absorbs depends on the pressure where it sits
+            &mdash; the same panel does far more at a pressure peak than at a
+            node &mdash; and a corner is a peak for every mode at once, which is
+            exactly why real bass traps go in corners. This model does not
+            capture that. Use the panels to plan how much treatment a room
+            needs, not where to hang it.
+          </p>
+        </div>
+      </section>
+
+      <section class="block" aria-labelledby="absorption-heading">
+        <p class="eyebrow mono" id="absorption-eyebrow">ABSORPTION</p>
+        <h3 class="rule-heading" id="absorption-heading">Surfaces</h3>
+        <div class="errorcard" id="catalog-error" hidden>
+          <h3>The material catalog didn&#8217;t load, so surfaces can&#8217;t be treated yet.</h3>
+          <p id="catalog-error-body"></p>
+          <button type="button" class="text-button" id="btn-catalog-retry">Try again</button>
+        </div>
+        <div class="surfaces" id="surfaces"></div>
+        <div class="errorcard" id="assignment-error" hidden></div>
+      </section>
+
     </div>
-    <div class="row">
-      <label><input type="checkbox" id="has-door" checked> Door 0.62 × 2.0 m on wall A</label>
-      <label><input type="checkbox" id="has-window" checked> Window 1.82 × 1.2 m on wall B</label>
+
+  <!-- ── Modal zone ────────────────────────────────────────────────────────
+       Inside the workbench, in the same column as the rail. Picking a mode in
+       this list is what the room on the left draws, so the two have to be on
+       screen together; as a separate full-width band below the workbench the
+       list could only be reached after the room had scrolled away. Reading
+       order is unchanged: geometry, surfaces, then what resonates. -->
+  <section class="zone zone-inline" id="zone-modal" aria-labelledby="modal-heading">
+    <p class="eyebrow mono" id="modal-eyebrow">MODAL MODEL</p>
+    <h2 id="modal-heading">What resonates</h2>
+    <p class="census" id="census">&mdash;</p>
+    <div class="errorcard" id="modal-error" hidden></div>
+
+    <div class="modal-grid">
+      <div class="panel modelist-panel">
+        <div class="modelist-head mono" aria-hidden="true">
+          <span class="col-gutter"></span>
+          <span class="col-n">n</span>
+          <span class="col-hz">Hz</span>
+          <span class="col-type">type</span>
+          <span class="col-w">weight</span>
+          <span class="col-df">&Delta;f</span>
+          <span class="col-ring">ring</span>
+        </div>
+        <ul class="modelist" id="modelist" aria-label="Room modes, lowest frequency first"></ul>
+        <p class="empty" id="modelist-empty" hidden></p>
+        <p class="note" id="overlap-note" hidden>
+          Modes within 5% of each other don&#8217;t arrive as two events. They sum
+          into one peak &mdash; this room&#8217;s loudest problem.
+        </p>
+        <p class="note" id="band-footnote" hidden></p>
+      </div>
+
+      <div class="panel curve-panel">
+        <svg id="curve" class="curve" viewBox="0 0 800 260"
+             role="img" aria-labelledby="curve-title curve-desc">
+          <title id="curve-title">Modal response curve</title>
+          <desc id="curve-desc">Relative level in decibels against frequency on a
+            logarithmic axis, with 0 dB the tallest peak this room has untreated.
+            Every peak and its width is listed in the mode table beside this
+            chart.</desc>
+        </svg>
+        <p class="note" id="curve-note">
+          Peak width &Delta;f = 2.2 / RT60 in that band. Absorb the bass and the
+          peaks widen and drop together &mdash; a peak falls as 1/&Delta;f&sup2;,
+          so twice the bandwidth is 6 dB quieter &mdash; while the frequencies
+          themselves never move. The decibel axis is relative to this room
+          untreated, 0 dB being its tallest peak: it is re-derived whenever the
+          room or the modal ceiling changes, and never re-zeroed by treatment
+          alone, so the height means as much as the shape.
+        </p>
+        <p class="note ghost-key" id="ghost-key"><span class="ghost-swatch" aria-hidden="true"></span> <span id="ghost-key-text">Untreated, for comparison.</span></p>
+      </div>
     </div>
-    <div class="row">
-      <label>Modal ceiling f<sub>max</sub> (Hz) <input type="number" id="fmax" value="300" step="10" min="20"></label>
+  </section>
+
+  </div><!-- /.workbench -->
+
+  <!-- ── The Schroeder band ──────────────────────────────────────────────── -->
+  <div class="schroeder" id="schroeder">
+    <div class="schroeder-rule">
+      <span class="schroeder-value mono" id="schroeder-value">&mdash;</span>
+      <span class="schroeder-treated mono" id="schroeder-treated" hidden></span>
     </div>
-  </form>
-</section>
+    <p class="schroeder-copy">
+      Below this line the room is a handful of separate resonances you hear one at
+      a time. Above it, it is a single decay time. The two are different physical
+      models and this page never blends them.
+    </p>
+  </div>
 
-<section>
-  <h2>Materials</h2>
-  <p class="hint">
-    Leave a surface unassigned to keep its default finish. An area smaller than
-    the surface treats only part of it; the remainder keeps the default.
-  </p>
-  <table id="assignments">
-    <thead>
-      <tr><th>Surface</th><th>Material</th><th>Area (m², blank = all of it)</th></tr>
-    </thead>
-    <tbody></tbody>
-  </table>
-  <button type="button" id="analyze">Analyse</button>
-  <span id="status" role="status"></span>
-</section>
+  <!-- ── Statistical zone ────────────────────────────────────────────────── -->
+  <section class="zone" id="zone-stats" aria-labelledby="stats-heading">
+    <p class="eyebrow mono" id="stats-eyebrow">STATISTICAL MODEL</p>
+    <h2 id="stats-heading">How long it rings</h2>
+    <div class="errorcard" id="stats-error" hidden></div>
 
-<div id="error" class="error" hidden></div>
+    <div class="bigreadings">
+      <div class="bigreading">
+        <p class="num-xl mono" id="rtmid-sabine">&mdash;.&mdash;&mdash;&mdash;</p>
+        <p class="bigreading-label">Sabine RT<sub>mid</sub></p>
+      </div>
+      <div class="bigreading">
+        <p class="num-xl mono" id="rtmid-eyring">&mdash;.&mdash;&mdash;&mdash;</p>
+        <p class="bigreading-label">Eyring RT<sub>mid</sub></p>
+      </div>
+      <dl class="vs mono">
+        <div><dt>V</dt><dd id="volume">&mdash;</dd></div>
+        <div><dt>S</dt><dd id="area">&mdash;</dd></div>
+      </dl>
+    </div>
 
-<section id="results" hidden>
-  <h2>Reverberation time</h2>
-  <table id="rt60">
-    <thead>
-      <tr><th>Method</th><th>125</th><th>250</th><th>500</th><th>1k</th><th>2k</th><th>4k</th><th>RT<sub>mid</sub></th></tr>
-    </thead>
-    <tbody></tbody>
-  </table>
-  <p class="summary" id="summary"></p>
-
-  <h2>Room proportions</h2>
-  <p id="proportion"></p>
-
-  <h2>Modes</h2>
-  <p class="hint">
-    Axial modes carry the most energy and cause the most trouble. Highlighted
-    rows are modes within 5% of a neighbour: they sum into a single audible peak.
-    Select one to see its standing-wave field.
-  </p>
-  <div class="scroll">
-    <table id="modes">
-      <thead>
-        <tr><th>n<sub>x</sub></th><th>n<sub>y</sub></th><th>n<sub>z</sub></th><th>Hz</th><th>Type</th><th>Weight</th></tr>
-      </thead>
-      <tbody></tbody>
+    <table class="bandtable" id="bandtable">
+      <caption>
+        Reverberation time by octave band, in seconds. The bar behind each number
+        is drawn on one fixed scale shared by both methods, so Sabine and Eyring
+        stay comparable.
+      </caption>
+      <thead><tr id="bandtable-head"></tr></thead>
+      <tbody id="bandtable-body"></tbody>
     </table>
-  </div>
 
-  <h2>Pressure field <span id="field-title" class="muted"></span></h2>
-  <div class="row">
-    <label>Cut plane z (m) <input type="range" id="plane" min="0" max="2.63" step="0.01" value="1.315"></label>
-    <output id="plane-value">1.315</output>
-  </div>
-  <canvas id="field" width="256" height="256"></canvas>
-  <div class="legend">
-    <span>−1</span><span class="bar"></span><span>+1</span>
-    <span class="muted">fixed scale, never normalised per field</span>
-  </div>
-  <p id="field-note" class="note"></p>
-</section>
+    <p class="note">
+      Sabine and Eyring answer the same question from different assumptions.
+      Eyring is the better estimate when a room is well absorbed; Sabine is the
+      figure most published data uses. They are computed separately and never
+      averaged.
+    </p>
+    <p class="proportion" id="proportion">&mdash;</p>
+  </section>
 
-<script src="app.js"></script>
+</main>
+
+<footer class="footer mono" id="footer">&mdash;</footer>
+
+<noscript>
+  <p class="errorcard">
+    This page computes nothing on its own, but it needs JavaScript to talk to the
+    analysis API. The same analysis is available from the command line through
+    <code>cmd/acli</code>.
+  </p>
+</noscript>
+
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

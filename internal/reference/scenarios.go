@@ -28,9 +28,10 @@ func CarpetAndPanels() stats.Plan {
 // Optimal is the PRD §B2 optimal configuration: [CarpetAndPanels] with a medium
 // curtain over the window.
 //
-// The PRD states RT_mid ≈ 0.40 s for this configuration. It is 0.448027 s. The
-// discrepancy is in the PRD's expected value, not in this scenario or in the
-// arithmetic — see ADR 0010.
+// The PRD states RT_mid ≈ 0.448 s ±8% for this configuration; the computed
+// value is 0.448027 s. That expectation was corrected from an originally stated
+// ≈0.40 s, which this treatment cannot reach — the defect was in the document,
+// not in this scenario or in the arithmetic. See ADR 0010.
 func Optimal() stats.Plan {
 	p := CarpetAndPanels()
 	p.Assignments = append(p.Assignments,

@@ -20,12 +20,14 @@ const (
 	CodeInvalidDimension  = "INVALID_DIMENSION"
 	CodeInvalidAperture   = "INVALID_APERTURE"
 	CodeApertureExceeds   = "APERTURE_EXCEEDS_WALL"
+	CodeApertureOverlap   = "APERTURE_OVERLAP"
 	CodeUnknownMaterial   = "UNKNOWN_MATERIAL"
 	CodeUnknownSurface    = "UNKNOWN_SURFACE"
 	CodeSurfaceOverflow   = "SURFACE_OVERFLOW"
 	CodeInvalidAssignment = "INVALID_ASSIGNMENT"
 	CodeNoAbsorption      = "NO_ABSORPTION"
 	CodeInvalidFMax       = "INVALID_FMAX"
+	CodeAnalysisTooLarge  = "ANALYSIS_TOO_LARGE"
 	CodeInvalidMode       = "INVALID_MODE"
 	CodeInvalidPlane      = "INVALID_PLANE"
 	CodeInvalidGrid       = "INVALID_GRID"
@@ -100,6 +102,33 @@ func classify(err error) *apiError {
 		}
 	}
 
+	// The same client-visible condition as the overflow above — an aperture that
+	// cannot fit its wall — so it keeps that code and status; the detail says
+	// which dimension it was.
+	var afe *geom.ApertureFitError
+	if errors.As(err, &afe) {
+		return &apiError{
+			Status: http.StatusBadRequest, Code: CodeApertureExceeds, Msg: afe.Error(),
+			Detail: map[string]any{
+				"index": afe.Index, "wall": string(afe.Wall),
+				"dimension": afe.Dimension, "valueM": afe.ValueM, "limitM": afe.LimitM,
+			},
+		}
+	}
+
+	// Two openings placed on top of each other: structurally impossible, so the
+	// 400 family, but a distinct code because the fix is to move one of them
+	// rather than to shrink either.
+	var aoe *geom.ApertureOverlapError
+	if errors.As(err, &aoe) {
+		return &apiError{
+			Status: http.StatusBadRequest, Code: CodeApertureOverlap, Msg: aoe.Error(),
+			Detail: map[string]any{
+				"indexA": aoe.IndexA, "indexB": aoe.IndexB, "wall": string(aoe.Wall),
+			},
+		}
+	}
+
 	var ae *geom.ApertureError
 	if errors.As(err, &ae) {
 		return &apiError{
@@ -150,6 +179,16 @@ func classify(err error) *apiError {
 		}
 	}
 
+	// A well-formed assignment naming a real surface that has nothing left to
+	// treat: the 422 shape, like the rest of the assignment failures above.
+	var zse *stats.ZeroAreaSurfaceError
+	if errors.As(err, &zse) {
+		return &apiError{
+			Status: http.StatusUnprocessableEntity, Code: CodeInvalidAssignment, Msg: zse.Error(),
+			Detail: map[string]any{"index": zse.Index, "surface": string(zse.Surface)},
+		}
+	}
+
 	var nae *stats.NoAbsorptionError
 	if errors.As(err, &nae) {
 		return &apiError{
@@ -162,6 +201,17 @@ func classify(err error) *apiError {
 		return &apiError{
 			Status: http.StatusBadRequest, Code: CodeInvalidFMax, Msg: moe.Error(),
 			Detail: map[string]any{"field": moe.Field, "value": moe.Value},
+		}
+	}
+
+	// A room and a ceiling that together enumerate too much are both individually
+	// legal, so this is the 422 case rather than the 400 one: nothing about the
+	// request is malformed, it simply asks for more than can be answered.
+	var mle *modal.LimitError
+	if errors.As(err, &mle) {
+		return &apiError{
+			Status: http.StatusUnprocessableEntity, Code: CodeAnalysisTooLarge, Msg: mle.Error(),
+			Detail: map[string]any{"enumerated": mle.What, "count": mle.Count, "limit": mle.Limit},
 		}
 	}
 

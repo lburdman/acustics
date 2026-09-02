@@ -10,6 +10,7 @@ package api
 
 import (
 	"github.com/mburdman/acustics/internal/compare"
+	"github.com/mburdman/acustics/internal/damping"
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/modal"
 	"github.com/mburdman/acustics/internal/octave"
@@ -46,10 +47,22 @@ type Assignment struct {
 	Surface    geom.SurfaceID `json:"surface"`
 	MaterialID string         `json:"materialId"`
 	AreaM2     *float64       `json:"areaM2,omitempty"`
+
+	// Position is optional and says where on the surface the patch sits, as a
+	// rectangle in that surface's own coordinates — the same four numbers, named
+	// the same way, that already position an aperture. Omitting it is valid and
+	// means what it always meant: spread the treatment over the surface.
+	//
+	// It moves no statistical figure. What it moves is the per-mode damping in
+	// `modeDamping`, where absorption at a pressure antinode does far more than
+	// the same absorption at a node (ADR 0021).
+	Position *geom.Rect `json:"position,omitempty"`
 }
 
 func (a Assignment) toPlan() stats.Assignment {
-	return stats.Assignment{Surface: a.Surface, MaterialID: a.MaterialID, AreaM2: a.AreaM2}
+	return stats.Assignment{
+		Surface: a.Surface, MaterialID: a.MaterialID, AreaM2: a.AreaM2, Position: a.Position,
+	}
 }
 
 // AnalysisResponse is the PRD §5 response shape.
@@ -69,8 +82,18 @@ type AnalysisResponse struct {
 	Overlaps   []modal.Overlap  `json:"overlaps"`
 	Proportion modal.Proportion `json:"proportion"`
 
+	// ModeDamping is parallel to Modes: entry i describes mode i. Treating the
+	// room changes these figures and nothing else about a mode — not its
+	// frequency, not its shape (ADR 0017).
+	ModeDamping []damping.Mode `json:"modeDamping"`
+
 	Surfaces  []geom.Surface          `json:"surfaces"`
 	Breakdown []stats.SurfaceCoverage `json:"breakdown"`
+
+	// Placements echoes each requested aperture as an explicit rectangle on its
+	// wall, with the optional position fields resolved to the values the
+	// defaults chose. Absent when the room has no apertures.
+	Placements []geom.Placement `json:"placements,omitempty"`
 
 	CatalogVersion  string  `json:"catalogVersion"`
 	SpeedOfSoundMps float64 `json:"speedOfSoundMps"`
@@ -153,8 +176,14 @@ type MaterialsResponse struct {
 
 // MaterialDTO is one catalog row. Alpha is a slice rather than an array so that
 // a client decoding this type sees its length explicitly.
+//
+// Category and AppliesTo are the taxonomy a client filters on: what kind of
+// object this is, and which surface classes it may be assigned to. Neither
+// affects any computed figure (ADR 0019).
 type MaterialDTO struct {
-	ID    string    `json:"id"`
-	Name  string    `json:"name"`
-	Alpha []float64 `json:"alpha"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Alpha     []float64 `json:"alpha"`
+	Category  string    `json:"category"`
+	AppliesTo string    `json:"appliesTo"`
 }
