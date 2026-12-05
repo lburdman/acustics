@@ -27,22 +27,9 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 
-	mux := http.NewServeMux()
-	mux.Handle("/api/", api.NewServer(engine.NewLocal()))
-	mux.Handle("/healthz", api.NewServer(engine.NewLocal()))
-
-	if *webDir != "" {
-		if _, err := os.Stat(*webDir); err == nil {
-			mux.Handle("/", http.FileServer(http.Dir(*webDir)))
-			logger.Info("serving frontend", "dir", *webDir)
-		} else {
-			logger.Info("no frontend directory; serving the API only", "dir", *webDir)
-		}
-	}
-
 	srv := &http.Server{
 		Addr:    *addr,
-		Handler: logRequests(mux),
+		Handler: newHandler(*webDir, logger),
 
 		// Without these, a slow or stalled client holds a connection open
 		// indefinitely. They are generous for a computation measured in
@@ -76,13 +63,35 @@ func main() {
 	}
 }
 
+// newHandler assembles the server's handler: the API under /api/ and /healthz,
+// the static frontend at / when webDir is non-empty and exists, all wrapped in
+// request logging.
+func newHandler(webDir string, logger *slog.Logger) http.Handler {
+	apiServer := api.NewServer(engine.NewLocal())
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", apiServer)
+	mux.Handle("/healthz", apiServer)
+
+	if webDir != "" {
+		if _, err := os.Stat(webDir); err == nil {
+			mux.Handle("/", http.FileServer(http.Dir(webDir)))
+			logger.Info("serving frontend", "dir", webDir)
+		} else {
+			logger.Info("no frontend directory; serving the API only", "dir", webDir)
+		}
+	}
+
+	return logRequests(mux, logger)
+}
+
 // logRequests records method, path, status and duration for each request.
-func logRequests(next http.Handler) http.Handler {
+func logRequests(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		slog.Info("request",
+		logger.Info("request",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
