@@ -87,6 +87,44 @@ func TestAnalyzeMalformedBodyIsAJSONClientError(t *testing.T) {
 	}
 }
 
+func TestAnalyzeValidRoomReturnsJSON(t *testing.T) {
+	logger, _ := bufferLogger()
+	body := `{"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}}`
+	rec := do(newHandler("", logger), http.MethodPost, "/api/analyze", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+	assertJSON(t, rec)
+	if !json.Valid(rec.Body.Bytes()) {
+		t.Errorf("body is not valid JSON: %s", rec.Body.String())
+	}
+}
+
+// useBufferDefaultLogger installs a default slog handler writing to a buffer
+// and restores the previous default when the test ends.
+func useBufferDefaultLogger(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	return &buf
+}
+
+func TestLogRequestsWithTheDefaultLogger(t *testing.T) {
+	logs := useBufferDefaultLogger(t)
+	h := newHandler("", slog.Default())
+
+	do(h, http.MethodGet, "/api/nope", "")
+
+	out := logs.String()
+	for _, want := range []string{"msg=request", "method=GET", "path=/api/nope", "status=404"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
+		}
+	}
+}
+
 func TestAnalyzeRejectsGET(t *testing.T) {
 	logger, _ := bufferLogger()
 	rec := do(newHandler("", logger), http.MethodGet, "/api/analyze", "")
