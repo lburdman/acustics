@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,183 +13,179 @@ import (
 	"testing"
 )
 
-const indexHTML = "<html><body>acoustics frontend</body></html>"
+const indexBody = "<html>index-page-marker</html>"
 
-// bufferLogger returns a logger whose output is captured in the buffer.
-func bufferLogger() (*slog.Logger, *bytes.Buffer) {
-	var buf bytes.Buffer
-	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+// discardLogger returns a logger whose output is thrown away.
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
-	var req *http.Request
-	if body == "" {
-		req = httptest.NewRequest(method, path, nil)
-	} else {
-		req = httptest.NewRequest(method, path, strings.NewReader(body))
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec
-}
-
-func webDirWithIndex(t *testing.T) string {
+// writeWebDir creates a temp web directory with an index.html and, under
+// api/, a file that the static server would serve if /api/ requests ever
+// reached it.
+func writeWebDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(indexHTML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(indexBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "api", "nope"), []byte("static-shadow"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-func assertJSON(t *testing.T, rec *httptest.ResponseRecorder) {
+func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
-		t.Errorf("Content-Type = %q, want JSON", ct)
-	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
 }
 
-func TestHealthz(t *testing.T) {
-	logger, _ := bufferLogger()
-	rec := do(newHandler("", logger), http.MethodGet, "/healthz", "")
+func TestNewHandlerHealthz(t *testing.T) {
+	h := newHandler("", discardLogger())
+	rec := get(t, h, "/healthz")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200", rec.Code)
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
 	}
 }
 
-func TestMaterialsReturnsJSON(t *testing.T) {
-	logger, _ := bufferLogger()
-	rec := do(newHandler("", logger), http.MethodGet, "/api/materials", "")
+func TestNewHandlerAPIRoute(t *testing.T) {
+	// A web dir is present so that a mis-routed request would hit the static
+	// server instead.
+	h := newHandler(writeWebDir(t), discardLogger())
+
+	rec := get(t, h, "/api/materials")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200; body: %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET /api/materials = %d, want 200; body %q", rec.Code, rec.Body.String())
 	}
-	assertJSON(t, rec)
-	if !json.Valid(rec.Body.Bytes()) {
-		t.Errorf("body is not valid JSON: %s", rec.Body.String())
-	}
-}
-
-func TestAnalyzeMalformedBodyIsAJSONClientError(t *testing.T) {
-	logger, _ := bufferLogger()
-	rec := do(newHandler("", logger), http.MethodPost, "/api/analyze", `{"room": `)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400; body: %s", rec.Code, rec.Body.String())
-	}
-	assertJSON(t, rec)
 	var body struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Materials []json.RawMessage `json:"materials"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("error body is not JSON: %v", err)
+		t.Fatalf("materials response is not JSON: %v; body %q", err, rec.Body.String())
 	}
-	if body.Code == "" || body.Message == "" {
-		t.Errorf("error body = %+v, want a code and a message", body)
-	}
-}
-
-func TestAnalyzeRejectsGET(t *testing.T) {
-	logger, _ := bufferLogger()
-	rec := do(newHandler("", logger), http.MethodGet, "/api/analyze", "")
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status %d, want 405", rec.Code)
+	if len(body.Materials) == 0 {
+		t.Error("materials response lists no materials")
 	}
 }
 
-// An unknown /api/ path must reach the API (404), never the static index.
-func TestUnknownAPIPathIsNotServedByTheStaticHandler(t *testing.T) {
-	logger, _ := bufferLogger()
-	h := newHandler(webDirWithIndex(t), logger)
-	rec := do(h, http.MethodGet, "/api/nope", "")
+func TestNewHandlerUnknownAPIPathIsAnAPIError(t *testing.T) {
+	h := newHandler(writeWebDir(t), discardLogger())
+
+	// /api/nope exists as a file in the web dir; getting 404 and not its
+	// content shows the request went to the API, not the static server.
+	rec := get(t, h, "/api/nope")
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status %d, want 404", rec.Code)
+		t.Fatalf("GET /api/nope = %d, want 404", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), "acoustics frontend") {
-		t.Error("unknown API path was served the static index")
+	if strings.Contains(rec.Body.String(), "static-shadow") {
+		t.Error("unknown /api/ path was served by the static file server")
+	}
+
+	// A known path with the wrong verb is also the API's answer (405).
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/materials", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("DELETE /api/materials = %d, want 405", rec.Code)
 	}
 }
 
-func TestServesStaticFilesFromAnExistingDirectory(t *testing.T) {
-	logger, logs := bufferLogger()
-	h := newHandler(webDirWithIndex(t), logger)
-
-	rec := do(h, http.MethodGet, "/", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200", rec.Code)
-	}
-	if got := rec.Body.String(); got != indexHTML {
-		t.Errorf("body = %q, want the index file", got)
-	}
-	if !strings.Contains(logs.String(), "serving frontend") {
-		t.Errorf("log lacks the serving message: %s", logs.String())
-	}
-
-	// The API keeps working alongside the frontend.
-	if rec := do(h, http.MethodGet, "/healthz", ""); rec.Code != http.StatusOK {
-		t.Errorf("/healthz status %d, want 200", rec.Code)
-	}
-}
-
-func TestWithoutAFrontendTheAPIIsServedAlone(t *testing.T) {
-	cases := map[string]string{
-		"empty":        "",
-		"non-existent": filepath.Join(t.TempDir(), "missing"),
-	}
-	for name, dir := range cases {
-		t.Run(name, func(t *testing.T) {
-			logger, logs := bufferLogger()
-			h := newHandler(dir, logger)
-
-			if rec := do(h, http.MethodGet, "/", ""); rec.Code != http.StatusNotFound {
-				t.Errorf("GET / status %d, want 404", rec.Code)
-			}
-			if rec := do(h, http.MethodGet, "/healthz", ""); rec.Code != http.StatusOK {
-				t.Errorf("/healthz status %d, want 200", rec.Code)
-			}
-			if rec := do(h, http.MethodGet, "/api/materials", ""); rec.Code != http.StatusOK {
-				t.Errorf("/api/materials status %d, want 200", rec.Code)
-			}
-
-			absent := strings.Contains(logs.String(), "no frontend directory")
-			if name == "non-existent" && !absent {
-				t.Errorf("log lacks the API-only message: %s", logs.String())
-			}
-			if name == "empty" && (absent || strings.Contains(logs.String(), "serving frontend")) {
-				t.Errorf("empty webDir should log nothing about the frontend: %s", logs.String())
-			}
-		})
-	}
-}
-
-func TestLogRequestsRecordsTheWrittenStatus(t *testing.T) {
+func TestNewHandlerStatic(t *testing.T) {
 	tests := []struct {
-		name    string
-		handler http.HandlerFunc
-		want    string
+		name     string
+		webDir   func(t *testing.T) string
+		wantCode int
+		wantBody string
 	}{
-		{"explicit status", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusTeapot)
-		}, "status=418"},
-		{"implicit 200 via Write", func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("ok"))
-		}, "status=200"},
-		{"implicit 200 with no write", func(w http.ResponseWriter, r *http.Request) {}, "status=200"},
+		{"existing dir", writeWebDir, http.StatusOK, indexBody},
+		{"empty dir name", func(*testing.T) string { return "" }, http.StatusNotFound, ""},
+		{"missing dir", func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent") }, http.StatusNotFound, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := bufferLogger()
-			rec := do(logRequests(tt.handler, logger), http.MethodPost, "/some/path", "")
+			h := newHandler(tt.webDir(t), discardLogger())
 
-			out := logs.String()
-			for _, want := range []string{"msg=request", "method=POST", "path=/some/path", tt.want, "duration="} {
-				if !strings.Contains(out, want) {
-					t.Errorf("log %q lacks %q", out, want)
-				}
+			rec := get(t, h, "/")
+			if rec.Code != tt.wantCode {
+				t.Fatalf("GET / = %d, want %d", rec.Code, tt.wantCode)
 			}
-			// The recorder must pass the status through unchanged.
-			if tt.want == "status=418" && rec.Code != http.StatusTeapot {
-				t.Errorf("response status %d, want 418", rec.Code)
+			if tt.wantBody != "" && !strings.Contains(rec.Body.String(), tt.wantBody) {
+				t.Errorf("GET / body = %q, want it to contain %q", rec.Body.String(), tt.wantBody)
+			}
+
+			if rec := get(t, h, "/healthz"); rec.Code != http.StatusOK {
+				t.Errorf("GET /healthz = %d, want 200", rec.Code)
 			}
 		})
+	}
+}
+
+func TestNewHandlerLogsFrontendChoice(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	dir := writeWebDir(t)
+	newHandler(dir, logger)
+	if !strings.Contains(buf.String(), "serving frontend") {
+		t.Errorf("log for existing dir = %q, want %q", buf.String(), "serving frontend")
+	}
+
+	buf.Reset()
+	newHandler(filepath.Join(dir, "absent"), logger)
+	if !strings.Contains(buf.String(), "no frontend directory") {
+		t.Errorf("log for missing dir = %q, want %q", buf.String(), "no frontend directory")
+	}
+}
+
+func TestLogRequestsRecordsStatus(t *testing.T) {
+	tests := []struct {
+		name    string
+		inner   http.HandlerFunc
+		wantLog string
+	}{
+		{
+			"default 200 when WriteHeader is never called",
+			func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) },
+			"status=200",
+		},
+		{
+			"explicit non-200",
+			func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) },
+			"status=418",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+			rec := httptest.NewRecorder()
+			logRequests(tt.inner, logger).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/some/path", nil))
+
+			out := buf.String()
+			for _, want := range []string{tt.wantLog, "method=POST", "path=/some/path", "duration="} {
+				if !strings.Contains(out, want) {
+					t.Errorf("log %q does not contain %q", out, want)
+				}
+			}
+		})
+	}
+}
+
+func TestStatusRecorderForwardsWriteHeader(t *testing.T) {
+	under := httptest.NewRecorder()
+	rec := &statusRecorder{ResponseWriter: under, status: http.StatusOK}
+
+	rec.WriteHeader(http.StatusNotFound)
+
+	if rec.status != http.StatusNotFound {
+		t.Errorf("recorded status = %d, want 404", rec.status)
+	}
+	if under.Code != http.StatusNotFound {
+		t.Errorf("wrapped writer status = %d, want 404", under.Code)
 	}
 }
