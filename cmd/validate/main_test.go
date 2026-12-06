@@ -122,6 +122,10 @@ func TestRunBadFlag(t *testing.T) {
 	if !strings.Contains(stderr, "flag provided but not defined") {
 		t.Errorf("stderr = %q", stderr)
 	}
+	// The usage header names the invoked binary, as the global FlagSet did.
+	if !strings.Contains(stderr, "Usage of "+os.Args[0]+":") {
+		t.Errorf("stderr lacks usage header for %q: %q", os.Args[0], stderr)
+	}
 }
 
 func TestRunFailingChecks(t *testing.T) {

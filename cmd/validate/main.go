@@ -22,18 +22,18 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, time.Now))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run executes the validate command with the production check runner.
-func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
-	return runWith(args, stdout, stderr, now, validation.Run)
+// run executes the validate command with the production clock and check runner.
+func run(args []string, stdout, stderr io.Writer) int {
+	return runWith(args, stdout, stderr, time.Now, validation.Run)
 }
 
 // runWith is run with an injectable check runner, so tests can exercise the
 // failure paths without depending on the real golden checks.
 func runWith(args []string, stdout, stderr io.Writer, now func() time.Time, runner func(time.Time) golden.Report) int {
-	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("out", "VALIDATION_REPORT.md", "path of the Markdown report to write; '-' writes to stdout")
 	strict := fs.Bool("strict", false, "exit non-zero if any gating golden check fails")
