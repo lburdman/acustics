@@ -93,6 +93,9 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 			return err
 		}
 		plans[0].plan = p
+		if plans[0].name == "" {
+			plans[0].name = "untreated" // planFor accepts the empty name as untreated
+		}
 	}
 	if custom && (all || scenario != "untreated") {
 		return fmt.Errorf("the treatment scenarios are defined against the reference room's surfaces; " +
@@ -140,7 +143,7 @@ func modalSection(out io.Writer, room geom.Room, fMaxHz, rtMid float64, basis st
 		return err
 	}
 
-	fmt.Fprintf(out, "\nModal analysis   f_max = %.0f Hz   c = %.1f m/s\n", a.FMaxHz, a.SpeedOfSoundMps)
+	fmt.Fprintf(out, "\nModal analysis   f_max = %g Hz   c = %.1f m/s\n", a.FMaxHz, a.SpeedOfSoundMps)
 	fmt.Fprintf(out, "Modes: %d axial, %d tangential, %d oblique, %d total\n",
 		a.Counts.Axial, a.Counts.Tangential, a.Counts.Oblique, a.Counts.Total)
 	fmt.Fprintf(out, "Schroeder frequency: %.1f Hz (from Eyring RT_mid = %.3f s, %s)\n",

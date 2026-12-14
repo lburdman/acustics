@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -93,8 +96,6 @@ func TestModesReportsTheReferenceRoomCensus(t *testing.T) {
 	for _, want := range []string{
 		"f_max = 300 Hz",
 		"13 axial, 42 tangential, 37 oblique, 92 total",
-		"57.17 Hz", "63.52 Hz", "65.21 Hz", // lowest axial modes
-		"2.66%", // the Y/Z overlap pair
 		"Schroeder frequency:",
 		"Eyring RT_mid = 2.785 s, the untreated scenario",
 		"Room ratios:", "Bolt:", "Bonello:",
@@ -102,6 +103,24 @@ func TestModesReportsTheReferenceRoomCensus(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("modal output is missing %q:\n%s", want, got)
 		}
+	}
+	// The three lowest axial modes are on the axial summary line.
+	axial := lineWith(got, "Lowest axial modes:")
+	for _, want := range []string{"57.17 Hz (1,0,0)", "63.52 Hz (0,1,0)", "65.21 Hz (0,0,1)"} {
+		if !strings.Contains(axial, want) {
+			t.Errorf("axial line %q is missing %q", axial, want)
+		}
+	}
+	// The Y/Z axial pair is one overlap row carrying both modes and the delta.
+	found := false
+	for _, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, " vs ") && strings.Contains(l, "(0,1,0) 63.52 Hz") &&
+			strings.Contains(l, "(0,0,1) 65.21 Hz") && strings.Contains(l, "delta 2.66%") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no overlap row pairs (0,1,0) 63.52 Hz with (0,0,1) 65.21 Hz at 2.66%%:\n%s", got)
 	}
 	// The modal section follows the RT60 report.
 	if rt, md := strings.Index(got, "RT_mid (mean"), strings.Index(got, "Modal analysis"); rt < 0 || md < rt {
@@ -116,11 +135,49 @@ func TestModesOverlapListIsCappedWithARemainderLine(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	got := out.String()
-	if n := strings.Count(got, " vs "); n != maxOverlapLines {
-		t.Errorf("listed %d overlap pairs, want %d:\n%s", n, maxOverlapLines, got)
+	if n := strings.Count(got, " vs "); n != 10 {
+		t.Errorf("listed %d overlap pairs, want 10:\n%s", n, got)
 	}
-	if !strings.Contains(got, "... and ") || !strings.Contains(got, " more") {
-		t.Errorf("remainder line missing:\n%s", got)
+	m := regexp.MustCompile(`Mode overlaps closer than [0-9.]+%: (\d+)`).FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("overlap total line missing:\n%s", got)
+	}
+	total, _ := strconv.Atoi(m[1])
+	if total <= 10 {
+		t.Fatalf("only %d overlaps, the cap is not exercised", total)
+	}
+	if want := fmt.Sprintf("  ... and %d more\n", total-10); !strings.Contains(got, want) {
+		t.Errorf("remainder line %q missing:\n%s", want, got)
+	}
+}
+
+// lineWith returns the first line of s containing sub.
+func lineWith(s, sub string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(l, sub) {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestModesHeaderKeepsAFractionalFMax(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(&out, 0, 0, 0, "untreated", false, modalOptions{Enabled: true, FMaxHz: 57.1}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "f_max = 57.1 Hz") {
+		t.Errorf("fractional f_max not reported:\n%s", out.String())
+	}
+}
+
+func TestModesNamesTheUntreatedScenarioForAnEmptyName(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(&out, 0, 0, 0, "", false, modalOptions{Enabled: true}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "the untreated scenario") {
+		t.Errorf("empty scenario name not reported as untreated:\n%s", out.String())
 	}
 }
 
