@@ -140,17 +140,17 @@ Two commands answer two different questions, and the difference matters:
   physics. Green.
 - **`make validate`** — *does the implementation match every number the PRD
   states?* Regenerates `VALIDATION_REPORT.md` with obtained versus expected.
-  Currently reports one failure, on purpose.
+  Currently reports no failing gating checks.
 
 Coverage, `make cover`:
 
 | package | | package | |
 |---|---|---|---|
-| `internal/octave` | 96.6% | `internal/material` | 82.1% |
-| `internal/modal` | 93.1% | `internal/stats` | 81.1% |
-| `cmd/acli` | 88.7% | `internal/golden` | 80.6% |
-| `internal/oracle` | 84.3% | `internal/engine` | 80.4% |
-| `internal/api` | 82.8% | `internal/geom` | 78.1% |
+| `internal/octave` | 96.6% | `internal/api` | 84.8% |
+| `internal/modal` | 92.6% | `internal/engine` | 84.3% |
+| `cmd/acli` | 90.2% | `internal/oracle` | 83.6% |
+| `internal/material` | 87.8% | `internal/geom` | 80.9% |
+| `internal/stats` | 85.9% | `internal/golden` | 80.6% |
 
 A failing golden is reported as a failure and never resolved by widening its
 tolerance or deleting the test. Where the PRD and the arithmetic disagree, both
