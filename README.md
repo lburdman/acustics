@@ -7,7 +7,8 @@ the room impose on it**.
 It computes reverberation time (RT60) per octave band by both Sabine and
 Eyring-Norris, enumerates and classifies the room's eigenmodes, locates the
 Schröder frequency that separates the two regimes, flags problematic modal
-overlaps, and exposes all of it over a small HTTP API.
+overlaps, and exposes all of it over a small HTTP API
+(reference: [docs/API.md](docs/API.md)).
 
 Every number it reports is checked against a golden value with a stated
 tolerance. `make validate` prints that ledger.
@@ -30,11 +31,16 @@ See [ADR 0002](docs/adr/0002-two-regime-architecture.md).
 
 ```sh
 make rt        # print the reference room's RT60 per octave band
+go run ./cmd/acli -modes   # ...plus the modal census (-fmax sets the ceiling)
+go run ./cmd/acli -all -modes -json   # the same report as one JSON document
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080
 make ci        # lint + build + test + validate, exactly what CI runs
 ```
+
+To build, run and smoke-test the server and its frontend, see
+[docs/DEPLOY.md](docs/DEPLOY.md).
 
 Go 1.24+ is the only requirement. The core has **no third-party dependencies**
 and makes no network calls; the material catalog is embedded in the binary.
@@ -55,7 +61,7 @@ Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 
 | Path | Contents |
 |---|---|
-| `cmd/acli` | CLI: reference-room RT60 (the vertical slice) |
+| `cmd/acli` | CLI: reference-room RT60 (the vertical slice); `-modes` adds the modal census |
 | `cmd/server` | HTTP entrypoint |
 | `cmd/validate` | golden-check runner, writes `VALIDATION_REPORT.md` |
 | `internal/octave` | the fixed 6-band grid and its value vector |
@@ -134,17 +140,17 @@ Two commands answer two different questions, and the difference matters:
   physics. Green.
 - **`make validate`** — *does the implementation match every number the PRD
   states?* Regenerates `VALIDATION_REPORT.md` with obtained versus expected.
-  Currently reports one failure, on purpose.
+  Currently reports no failing gating checks.
 
 Coverage, `make cover`:
 
 | package | | package | |
 |---|---|---|---|
-| `internal/octave` | 96.6% | `internal/material` | 82.1% |
-| `internal/modal` | 93.1% | `internal/stats` | 81.1% |
-| `cmd/acli` | 88.7% | `internal/golden` | 80.6% |
-| `internal/oracle` | 84.3% | `internal/engine` | 80.4% |
-| `internal/api` | 82.8% | `internal/geom` | 78.1% |
+| `internal/octave` | 96.6% | `internal/api` | 84.8% |
+| `internal/modal` | 92.6% | `internal/engine` | 84.3% |
+| `cmd/acli` | 90.2% | `internal/oracle` | 83.6% |
+| `internal/material` | 87.8% | `internal/geom` | 80.9% |
+| `internal/stats` | 85.9% | `internal/golden` | 80.6% |
 
 A failing golden is reported as a failure and never resolved by widening its
 tolerance or deleting the test. Where the PRD and the arithmetic disagree, both

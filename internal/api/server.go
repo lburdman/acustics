@@ -38,17 +38,39 @@ type Server struct {
 	mux    *http.ServeMux
 }
 
+// route pairs a method-qualified pattern with the handler that serves it.
+type route struct {
+	pattern string
+	handler func(*Server) http.HandlerFunc
+}
+
+// routeTable is the single list of routes. NewServer registers from it and
+// [Routes] reports it, so the two cannot diverge. Method-qualified patterns give
+// a 405 rather than a 404 for the wrong verb.
+var routeTable = []route{
+	{"POST /api/analyze", func(s *Server) http.HandlerFunc { return s.handleAnalyze }},
+	{"POST /api/compare", func(s *Server) http.HandlerFunc { return s.handleCompare }},
+	{"GET /api/materials", func(s *Server) http.HandlerFunc { return s.handleMaterials }},
+	{"GET /api/mode-field", func(s *Server) http.HandlerFunc { return s.handleModeField }},
+	{"GET /healthz", func(s *Server) http.HandlerFunc { return s.handleHealth }},
+}
+
+// Routes returns the method-qualified pattern of every route the server
+// registers, such as "POST /api/analyze".
+func Routes() []string {
+	out := make([]string, 0, len(routeTable))
+	for _, r := range routeTable {
+		out = append(out, r.pattern)
+	}
+	return out
+}
+
 // NewServer wires the routes onto calc.
 func NewServer(calc engine.CalcEngine) *Server {
 	s := &Server{engine: calc, mux: http.NewServeMux()}
-
-	// Method-qualified patterns give a 405 rather than a 404 for the wrong verb.
-	s.mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
-	s.mux.HandleFunc("POST /api/compare", s.handleCompare)
-	s.mux.HandleFunc("GET /api/materials", s.handleMaterials)
-	s.mux.HandleFunc("GET /api/mode-field", s.handleModeField)
-	s.mux.HandleFunc("GET /healthz", s.handleHealth)
-
+	for _, r := range routeTable {
+		s.mux.HandleFunc(r.pattern, r.handler(s))
+	}
 	return s
 }
 
