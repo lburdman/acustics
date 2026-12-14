@@ -19,6 +19,13 @@ const (
 // bold markers, extra whitespace (including line breaks) and case.
 var gatingCounts = regexp.MustCompile(`(?i)(\d+)\s+gating\s+checks?,\s*(\d+)\s+passing(?:,\s*(\d+)\s+failing)?`)
 
+// emphasis removes Markdown bold/italic/code markers so they cannot split the
+// statement; trailingFailing detects any failing mention right after it.
+var (
+	emphasis        = regexp.MustCompile("[*_`]+")
+	trailingFailing = regexp.MustCompile(`(?i)^[\s,;.:()-]*\S*\s*\d*\s*failing`)
+)
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -31,9 +38,14 @@ func readFile(t *testing.T, path string) string {
 // countGatingChecks parses the gating-check statement in text. A failing count
 // that is omitted is derived as total minus passing; an explicit one must agree.
 func countGatingChecks(text string) (total, passing, failing int, err error) {
-	m := gatingCounts.FindStringSubmatch(text)
-	if m == nil {
+	text = emphasis.ReplaceAllString(text, "")
+	loc := gatingCounts.FindStringSubmatchIndex(text)
+	if loc == nil {
 		return 0, 0, 0, errors.New(`no "N gating checks, N passing" statement found; has its wording changed?`)
+	}
+	m := gatingCounts.FindStringSubmatch(text)
+	if m[3] == "" && trailingFailing.MatchString(text[loc[1]:]) {
+		return 0, 0, 0, errors.New(`a failing count follows the passing count but could not be parsed`)
 	}
 	total, _ = strconv.Atoi(m[1])
 	passing, _ = strconv.Atoi(m[2])
@@ -67,6 +79,9 @@ func TestCountGatingChecks(t *testing.T) {
 		{"omitted failing is derived", "78 gating checks, 78 passing", 78, 78, 0, false},
 		{"omitted failing nonzero", "78 gating checks, 77 passing", 78, 77, 1, false},
 		{"explicit contradicts arithmetic", "78 gating checks, 78 passing, 1 failing", 0, 0, 0, true},
+		{"emphasized failing contradicts", "78 gating checks, 78 passing, **1 failing**", 0, 0, 0, true},
+		{"emphasized consistent", "**78 gating checks**, **77 passing**, **1 failing**", 78, 77, 1, false},
+		{"unparsable failing", "78 gating checks, 78 passing, one failing", 0, 0, 0, true},
 		{"no statement", "nothing here", 0, 0, 0, true},
 	}
 	for _, c := range cases {
