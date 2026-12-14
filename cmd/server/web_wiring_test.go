@@ -29,7 +29,7 @@ var (
 	htmlTagRe = regexp.MustCompile(`(?s)<([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>`)
 	// One attribute: a name, optionally '=' and a double-quoted, single-quoted
 	// or unquoted value.
-	htmlAttrRe = regexp.MustCompile(`([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+)))?`)
+	htmlAttrRe = regexp.MustCompile(`([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?`)
 	schemeRe   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 )
 
@@ -258,9 +258,26 @@ func (l *jsLexer) regexAllowed() bool {
 	case jsIdent:
 		return regexPrecedingWords[p.val]
 	case jsPunct:
+		// After a postfix ++/-- (operator following a value) '/' divides.
+		if n := len(l.toks); (p.val == "+" || p.val == "-") && n >= 3 && l.toks[n-2].val == p.val && l.toks[n-2].kind == jsPunct && l.valueEnds(n-3) {
+			return false
+		}
 		return p.val != ")" && p.val != "]" && p.val != "}"
 	}
 	return false
+}
+
+// valueEnds reports whether token i can end an expression (so a following
+// operator is binary or postfix).
+func (l *jsLexer) valueEnds(i int) bool {
+	t := l.toks[i]
+	switch t.kind {
+	case jsIdent:
+		return !regexPrecedingWords[t.val]
+	case jsPunct:
+		return t.val == ")" || t.val == "]" || t.val == "}"
+	}
+	return true
 }
 
 // lex consumes tokens; with inTemplate it stops after the '}' closing a ${.
@@ -611,9 +628,13 @@ func checkJSImports(file, src, webDir string, im importMap) []string {
 		case strings.HasPrefix(spec, "/") || schemeRe.MatchString(spec):
 			problems = append(problems, fmt.Sprintf("%s: import %q is absolute or a URL; unsupported by this checker", file, spec))
 		default:
-			mapped, ok := resolveBare(spec, im)
+			mapped, ok, bad := resolveBare(spec, im)
 			if !ok {
 				problems = append(problems, fmt.Sprintf("%s: bare import %q is not covered by the import map", file, spec))
+				continue
+			}
+			if bad != "" {
+				problems = append(problems, fmt.Sprintf("%s: bare import %q %s", file, spec, bad))
 				continue
 			}
 			if isRemote(mapped) {
@@ -629,10 +650,13 @@ func checkJSImports(file, src, webDir string, im importMap) []string {
 }
 
 // resolveBare maps a bare specifier through the import map: an exact key wins,
-// otherwise the longest key ending in '/' that prefixes the specifier.
-func resolveBare(spec string, im importMap) (string, bool) {
+// otherwise the longest key ending in '/' that prefixes the specifier. For a
+// prefix match the target is normalised with URL path rules and must stay inside
+// the mapped directory, as browsers reject backtracking out of it; otherwise
+// bad holds the reason.
+func resolveBare(spec string, im importMap) (target string, ok bool, bad string) {
 	if t, ok := im[spec]; ok {
-		return t, true
+		return t, true, ""
 	}
 	best := ""
 	for k := range im {
@@ -641,9 +665,20 @@ func resolveBare(spec string, im importMap) (string, bool) {
 		}
 	}
 	if best == "" {
-		return "", false
+		return "", false, ""
 	}
-	return im[best] + strings.TrimPrefix(spec, best), true
+	base := path.Clean(im[best])
+	joined := path.Clean(im[best] + strings.TrimPrefix(spec, best))
+	inside := strings.HasPrefix(joined, base+"/")
+	if base == "." {
+		inside = joined != ".." && !strings.HasPrefix(joined, "../")
+	} else if base == "/" {
+		inside = strings.HasPrefix(joined, "/")
+	}
+	if !inside {
+		return joined, true, fmt.Sprintf("backtracks out of its import map directory %q", im[best])
+	}
+	return joined, true, ""
 }
 
 func isAPIPath(s string) bool {
@@ -862,6 +897,7 @@ func TestCheckHTMLAssetsReportsProblems(t *testing.T) {
 	}{
 		{"missing stylesheet", `<link rel="stylesheet" href="gone.css">`, `"gone.css"`},
 		{"missing script", `<link href="style.css"><script type="module" src="js/missing.js"></script>`, `"js/missing.js"`},
+		{"unquoted value with '='", `<link href="style.css"><script src=style.css=missing></script>`, `"style.css=missing"`},
 		{"missing unquoted", `<link href="style.css"><script src=js/missing.js></script>`, `"js/missing.js"`},
 		{"missing unquoted spaced", `<link href="style.css"><script type=module src = js/missing.js ></script>`, `"js/missing.js"`},
 		{"missing preload", `<link href="style.css"><link rel="preload" href='fonts/x.woff2?v=1'>`, `"fonts/x.woff2"`},
@@ -924,7 +960,8 @@ import.meta.url;
 		{"unmapped bare prefix", "import x from 'other/addons/x.js';", `"other/addons/x.js"`},
 		{"bare maps to missing file", "import x from 'three/addons/Gone.js';", `"three/addons/Gone.js"`},
 		{"relative escapes web root", "import x from '../../secret.txt';", "escapes the web/ directory"},
-		{"bare maps outside web root", "import x from 'three/addons/../../../secret.txt';", "escapes the web/ directory"},
+		{"bare maps outside web root", "import x from 'three/addons/../../../secret.txt';", "backtracks out of"},
+		{"bare backtracks to existing file", "import x from 'three/addons/../three.js';", "backtracks out of"},
 		{"escaped specifier", `import x from '\x2e/gone.js';`, `"./gone.js"`},
 		{"absolute", "import x from '/js/a.js';", "absolute or a URL"},
 		{"dynamic import", "const m = await import('./a.js');", "dynamic import"},
@@ -972,11 +1009,14 @@ func TestCheckAPIPathsReportsUnknownPath(t *testing.T) {
 	}
 
 	for name, src := range map[string]string{
-		"hex escape":     `fetch('\x2fapi/unknown');`,
-		"unicode escape": `fetch("/api/unknown");`,
-		"brace escape":   "fetch(`\\u{2f}api/unknown`);",
-		"escaped slash":  `fetch('/api\/unknown');`,
-		"in template":    "fetch(`${base}`, { u: '/api/unknown' });",
+		"hex escape":       `fetch('\x2fapi/unknown');`,
+		"unicode escape":   `fetch("/api/unknown");`,
+		"brace escape":     "fetch(`\\u{2f}api/unknown`);",
+		"escaped slash":    `fetch('/api\/unknown');`,
+		"in template":      "fetch(`${base}`, { u: '/api/unknown' });",
+		"after postfix ++": `let n = 1; n++ / fetch('\x2fapi\x2funknown') / 2;`,
+		"after postfix --": `let n = 1; n-- / fetch('/api/unknown') / 2;`,
+		"after index ++":   `a[0]++ / fetch('/api/unknown') / 2;`,
 	} {
 		used, err := jsAPIPaths(src)
 		if err != nil {
