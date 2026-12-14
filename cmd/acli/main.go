@@ -54,11 +54,37 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	if *asJSON {
 		render = runJSON
 	}
+	// Reject bad input before the renderer writes anything, so a failed
+	// invocation leaves stdout empty.
+	if err := validateInputs(*lx, *ly, *lz, *scenario, *all); err != nil {
+		fmt.Fprintf(stderr, "acli: %v\n", err)
+		return 1
+	}
 	if err := render(stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
 		fmt.Fprintf(stderr, "acli: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// validateInputs checks the command-line values the renderers would otherwise
+// only reject after printing part of the report, or, for a lone negative
+// dimension, silently ignore.
+func validateInputs(lx, ly, lz float64, scenario string, all bool) error {
+	for _, d := range []struct {
+		flag string
+		v    float64
+	}{{"-lx", lx}, {"-ly", ly}, {"-lz", lz}} {
+		if d.v < 0 {
+			return fmt.Errorf("%s must not be negative, got %g", d.flag, d.v)
+		}
+	}
+	if !all {
+		if _, err := planFor(scenario); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // modalOptions controls the optional modal section printed after the RT60 table.

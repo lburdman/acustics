@@ -505,17 +505,16 @@ func TestMainUnknownScenarioExitsOneWithTheErrorOnStderr(t *testing.T) {
 		t.Errorf("unexpected stdout: %q", stdout)
 	}
 
-	// The text path keeps the room header it printed before the scenario was
-	// resolved, but never the RT60 table.
+	// The text path must not print the room header either.
 	code, stdout, stderr = invoke("-scenario", "wishful-thinking")
 	if code != 1 {
 		t.Fatalf("text: exit code = %d, want 1", code)
 	}
-	if !strings.HasPrefix(stderr, "acli: ") {
-		t.Errorf("text: stderr = %q, want an acli: error", stderr)
+	if !strings.HasPrefix(stderr, "acli: ") || !strings.Contains(stderr, "unknown scenario") {
+		t.Errorf("text: stderr = %q, want an \"acli: unknown scenario ...\" line", stderr)
 	}
-	if strings.Contains(stdout, "Sabine") {
-		t.Errorf("text: RT60 table printed despite the error:\n%s", stdout)
+	if stdout != "" {
+		t.Errorf("text: unexpected stdout: %q", stdout)
 	}
 }
 
@@ -544,9 +543,14 @@ func TestMainCustomRoomDimensions(t *testing.T) {
 }
 
 func TestMainInvalidDimensionsExitOne(t *testing.T) {
-	// One positive dimension selects a custom room, so every case sets at
-	// least one; the rejection then comes from the negative or missing one.
+	// A negative dimension is rejected on its own, even without a positive
+	// one that would select a custom room; a zero one needs a positive peer.
 	for _, args := range [][]string{
+		{"-lx", "-1"},
+		{"-ly", "-1"},
+		{"-lz", "-1"},
+		{"-lx", "-5", "-ly", "-4", "-lz", "-3"},
+		{"-json", "-lx", "-1"},
 		{"-lx", "-1", "-ly", "4", "-lz", "3"},
 		{"-lx", "5", "-ly", "-4", "-lz", "3"},
 		{"-lx", "5", "-ly", "4", "-lz", "-3"},
