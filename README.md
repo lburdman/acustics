@@ -7,7 +7,8 @@ the room impose on it**.
 It computes reverberation time (RT60) per octave band by both Sabine and
 Eyring-Norris, enumerates and classifies the room's eigenmodes, locates the
 Schröder frequency that separates the two regimes, flags problematic modal
-overlaps, and exposes all of it over a small HTTP API.
+overlaps, and exposes all of it over a small HTTP API
+(reference: [docs/API.md](docs/API.md)).
 
 Every number it reports is checked against a golden value with a stated
 tolerance. `make validate` prints that ledger.
