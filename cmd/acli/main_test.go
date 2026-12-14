@@ -407,3 +407,197 @@ func TestNoModalSectionWithoutTheFlag(t *testing.T) {
 		}
 	}
 }
+
+// invoke runs realMain and returns its exit code with what it wrote.
+func invoke(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = realMain(args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestMainNoArgsPrintsTheUntreatedTable(t *testing.T) {
+	code, stdout, stderr := invoke()
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("unexpected stderr: %q", stderr)
+	}
+	for _, want := range []string{"3.00 x 2.70 x 2.63", "Sabine", "Eyring", "2.785", "2.823"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout is missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "Modal analysis") {
+		t.Errorf("modal section printed without -modes:\n%s", stdout)
+	}
+}
+
+func TestMainJSONEmitsValidJSONAndNothingOnStderr(t *testing.T) {
+	code, stdout, stderr := invoke("-json")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if stderr != "" {
+		t.Errorf("unexpected stderr: %q", stderr)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("stdout is not valid JSON: %v\n%s", err, stdout)
+	}
+	if _, ok := doc["scenarios"]; !ok {
+		t.Errorf("JSON has no scenarios: %v", doc)
+	}
+	if _, ok := doc["modal"]; ok {
+		t.Error("JSON has a modal section without -modes")
+	}
+}
+
+func TestMainModesAppendsTheModalSection(t *testing.T) {
+	code, stdout, stderr := invoke("-modes")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	for _, want := range []string{"2.785", "Modal analysis", "Schroeder frequency", "Room ratios"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout is missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestMainFMaxIsHonouredWithModes(t *testing.T) {
+	code, stdout, stderr := invoke("-modes", "-fmax", "300")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	if !strings.Contains(stdout, "f_max = 300 Hz") {
+		t.Errorf("-fmax 300 not reflected in the modal header:\n%s", stdout)
+	}
+}
+
+func TestMainScenarioOptimal(t *testing.T) {
+	code, stdout, stderr := invoke("-scenario", "optimal")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	var want bytes.Buffer
+	if err := run(&want, 0, 0, 0, "optimal", false, modalOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if stdout != want.String() {
+		t.Errorf("stdout differs from run's optimal output:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "2.785") {
+		t.Errorf("optimal output shows the untreated RT_mid:\n%s", stdout)
+	}
+}
+
+func TestMainUnknownScenarioExitsOneWithTheErrorOnStderr(t *testing.T) {
+	// Under -json nothing may reach stdout when the report fails.
+	code, stdout, stderr := invoke("-json", "-scenario", "wishful-thinking")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr, "acli: ") || !strings.Contains(stderr, "unknown scenario") {
+		t.Errorf("stderr = %q, want an \"acli: unknown scenario ...\" line", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("unexpected stdout: %q", stdout)
+	}
+
+	// The text path keeps the room header it printed before the scenario was
+	// resolved, but never the RT60 table.
+	code, stdout, stderr = invoke("-scenario", "wishful-thinking")
+	if code != 1 {
+		t.Fatalf("text: exit code = %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr, "acli: ") {
+		t.Errorf("text: stderr = %q, want an acli: error", stderr)
+	}
+	if strings.Contains(stdout, "Sabine") {
+		t.Errorf("text: RT60 table printed despite the error:\n%s", stdout)
+	}
+}
+
+func TestMainAllPrintsEveryScenario(t *testing.T) {
+	code, stdout, stderr := invoke("-all")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	for _, name := range []string{"untreated", "carpet-panels", "optimal"} {
+		if !strings.Contains(stdout, "\n"+name+"\n") {
+			t.Errorf("stdout is missing the %q section:\n%s", name, stdout)
+		}
+	}
+}
+
+func TestMainCustomRoomDimensions(t *testing.T) {
+	code, stdout, stderr := invoke("-lx", "5", "-ly", "4", "-lz", "3")
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr)
+	}
+	for _, want := range []string{"5.00 x 4.00 x 3.00", "60.000", "custom room"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout is missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestMainInvalidDimensionsExitOne(t *testing.T) {
+	// One positive dimension selects a custom room, so every case sets at
+	// least one; the rejection then comes from the negative or missing one.
+	for _, args := range [][]string{
+		{"-lx", "-1", "-ly", "4", "-lz", "3"},
+		{"-lx", "5", "-ly", "-4", "-lz", "3"},
+		{"-lx", "5", "-ly", "4", "-lz", "-3"},
+		{"-lx", "5", "-ly", "4"}, // lz left at 0
+	} {
+		code, stdout, stderr := invoke(args...)
+		if code != 1 {
+			t.Errorf("%v: exit code = %d, want 1", args, code)
+		}
+		if !strings.HasPrefix(stderr, "acli: ") {
+			t.Errorf("%v: stderr = %q, want an acli: error", args, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("%v: unexpected stdout %q", args, stdout)
+		}
+	}
+}
+
+func TestMainFlagErrorsExitTwoWithUsageOnStderr(t *testing.T) {
+	for _, args := range [][]string{
+		{"-bogus"},
+		{"-lx", "wide"},
+		{"-fmax", "high"},
+		{"-all=maybe"},
+	} {
+		code, stdout, stderr := invoke(args...)
+		if code != 2 {
+			t.Errorf("%v: exit code = %d, want 2", args, code)
+		}
+		if stdout != "" {
+			t.Errorf("%v: unexpected stdout %q", args, stdout)
+		}
+		if !strings.Contains(stderr, "Usage of") || !strings.Contains(stderr, "-scenario") {
+			t.Errorf("%v: stderr lacks the usage:\n%s", args, stderr)
+		}
+	}
+}
+
+func TestMainHelpExitsZeroWithUsageOnStderr(t *testing.T) {
+	for _, flagName := range []string{"-h", "-help"} {
+		code, stdout, stderr := invoke(flagName)
+		if code != 0 {
+			t.Errorf("%s: exit code = %d, want 0", flagName, code)
+		}
+		if stdout != "" {
+			t.Errorf("%s: unexpected stdout %q", flagName, stdout)
+		}
+		for _, want := range []string{"Usage of", "-lx", "-ly", "-lz", "-scenario", "-all", "-modes", "-fmax", "-json"} {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%s: usage is missing %q:\n%s", flagName, want, stderr)
+			}
+		}
+	}
+}

@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -23,26 +24,41 @@ import (
 )
 
 func main() {
+	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// realMain executes the acli command and returns its exit code: 0 on success
+// (and for -h), 1 when the report cannot be produced, 2 when the flags are
+// invalid.
+func realMain(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	var (
-		lx       = flag.Float64("lx", 0, "room length in m (default: the reference room's 3.0)")
-		ly       = flag.Float64("ly", 0, "room width in m (default: the reference room's 2.7)")
-		lz       = flag.Float64("lz", 0, "room height in m (default: the reference room's 2.63)")
-		scenario = flag.String("scenario", "untreated", "treatment: untreated | carpet-panels | optimal")
-		all      = flag.Bool("all", false, "print every scenario as a comparison table")
-		modes    = flag.Bool("modes", false, "append the modal census: mode counts, Schroeder frequency, overlaps and room proportions")
-		fmax     = flag.Float64("fmax", 0, "modal enumeration ceiling in Hz with -modes (default: modal.DefaultFMaxHz)")
-		asJSON   = flag.Bool("json", false, "write one JSON document to stdout instead of the text tables")
+		lx       = fs.Float64("lx", 0, "room length in m (default: the reference room's 3.0)")
+		ly       = fs.Float64("ly", 0, "room width in m (default: the reference room's 2.7)")
+		lz       = fs.Float64("lz", 0, "room height in m (default: the reference room's 2.63)")
+		scenario = fs.String("scenario", "untreated", "treatment: untreated | carpet-panels | optimal")
+		all      = fs.Bool("all", false, "print every scenario as a comparison table")
+		modes    = fs.Bool("modes", false, "append the modal census: mode counts, Schroeder frequency, overlaps and room proportions")
+		fmax     = fs.Float64("fmax", 0, "modal enumeration ceiling in Hz with -modes (default: modal.DefaultFMaxHz)")
+		asJSON   = fs.Bool("json", false, "write one JSON document to stdout instead of the text tables")
 	)
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	render := run
 	if *asJSON {
 		render = runJSON
 	}
-	if err := render(os.Stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
-		fmt.Fprintf(os.Stderr, "acli: %v\n", err)
-		os.Exit(1)
+	if err := render(stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
+		fmt.Fprintf(stderr, "acli: %v\n", err)
+		return 1
 	}
+	return 0
 }
 
 // modalOptions controls the optional modal section printed after the RT60 table.
