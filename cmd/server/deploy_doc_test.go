@@ -2,12 +2,10 @@ package main
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -18,88 +16,69 @@ const (
 
 type declaredFlag struct {
 	name string
-	def  string // the default as it should be written in the doc
+	def  string // as written in the doc: strconv.Quote for strings, source text otherwise
 }
 
-// flagFuncs maps each registering function of package flag to the argument
-// indexes of its name and of its default value. The *Var forms take the
-// destination pointer first, so both indexes shift by one.
-var flagFuncs = map[string]struct{ name, def int }{
-	"String": {0, 1}, "Bool": {0, 1}, "Int": {0, 1}, "Int64": {0, 1},
-	"Uint": {0, 1}, "Uint64": {0, 1}, "Float64": {0, 1}, "Duration": {0, 1},
-	"StringVar": {1, 2}, "BoolVar": {1, 2}, "IntVar": {1, 2}, "Int64Var": {1, 2},
-	"UintVar": {1, 2}, "Uint64Var": {1, 2}, "Float64Var": {1, 2},
-	"DurationVar": {1, 2}, "TextVar": {1, 2},
-}
+// flagCall finds every package-level flag.X( call.
+var flagCall = regexp.MustCompile(`\bflag\.(\w+)\(`)
 
 // flagNonRegistering lists package-level flag identifiers known not to
-// register a flag. Any other flag.X(...) call is reported as an error, so a
-// registration form this test cannot interpret (flag.Var, flag.Func, ...)
-// fails loudly instead of being silently skipped.
+// register a flag. Any other flag.X(...) call must match flagPlain or flagVar,
+// otherwise it is reported as an error, so a registration form this test
+// cannot interpret (flag.Var, flag.Func, a non-literal name...) fails loudly
+// instead of being silently skipped.
 var flagNonRegistering = map[string]bool{
 	"Parse": true, "Parsed": true, "Args": true, "NArg": true, "NFlag": true,
 	"Arg": true, "PrintDefaults": true, "Usage": true, "Set": true,
 	"Lookup": true, "Visit": true, "VisitAll": true,
 }
 
-// parseFlagDecls finds every flag registration in Go source. The default is
-// returned unquoted for string literals and as the source text of the
-// expression otherwise (for example `5 * time.Second`).
-func parseFlagDecls(src string) ([]declaredFlag, []string) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", src, 0)
-	if err != nil {
-		return nil, []string{"parsing source: " + err.Error()}
-	}
-	text := func(e ast.Expr) string {
-		return src[fset.Position(e.Pos()).Offset:fset.Position(e.End()).Offset]
-	}
+const (
+	flagNameRe = `"([^"\\]*)"`
+	// A default is a string literal or a plain expression such as `3`,
+	// `0.5` or `5 * time.Second`.
+	flagDefRe = `("(?:[^"\\]|\\.)*"|[\w.]+(?:\s*[*+/-]\s*[\w.]+)*)`
+	flagTypes = `(?:String|Bool|Int|Int64|Uint|Uint64|Float64|Duration)`
+)
 
+// flag.String("name", default, ...) and the like.
+var flagPlain = regexp.MustCompile(`^` + flagTypes + `\(\s*` + flagNameRe + `\s*,\s*` + flagDefRe + `\s*,`)
+
+// flag.StringVar(&dst, "name", default, ...) and the like.
+var flagVar = regexp.MustCompile(`^` + flagTypes + `Var\(\s*[^,]+,\s*` + flagNameRe + `\s*,\s*` + flagDefRe + `\s*,`)
+
+// parseFlagDecls finds every flag registration in Go source with regexps.
+// String defaults are returned in strconv.Quote form, so that "" and "\"\""
+// are distinguishable; other defaults are returned as their source text.
+func parseFlagDecls(src string) ([]declaredFlag, []string) {
 	var out []declaredFlag
 	var errs []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "flag" {
-			return true
-		}
-		fn := sel.Sel.Name
+	for _, loc := range flagCall.FindAllStringSubmatchIndex(src, -1) {
+		fn := src[loc[2]:loc[3]]
 		if flagNonRegistering[fn] {
-			return true
+			continue
 		}
-		idx, known := flagFuncs[fn]
-		if !known || len(call.Args) <= idx.def {
-			errs = append(errs, fmt.Sprintf("cannot interpret flag.%s call %q; extend flagFuncs in deploy_doc_test.go", fn, text(call)))
-			return true
+		rest := src[loc[2]:]
+		m := flagPlain.FindStringSubmatch(rest)
+		if m == nil {
+			m = flagVar.FindStringSubmatch(rest)
 		}
-		nameLit, ok := call.Args[idx.name].(*ast.BasicLit)
-		if !ok || nameLit.Kind != token.STRING {
-			errs = append(errs, fmt.Sprintf("flag.%s name %q is not a string literal", fn, text(call.Args[idx.name])))
-			return true
+		if m == nil {
+			end := min(len(rest), 80)
+			errs = append(errs, fmt.Sprintf("cannot interpret flag registration %q; extend the regexps in deploy_doc_test.go", "flag."+rest[:end]))
+			continue
 		}
-		name, err := strconv.Unquote(nameLit.Value)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("flag.%s name %s: %v", fn, nameLit.Value, err))
-			return true
-		}
-		def := text(call.Args[idx.def])
-		if lit, ok := call.Args[idx.def].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-			s, err := strconv.Unquote(lit.Value)
+		name, def := m[1], m[2]
+		if strings.HasPrefix(def, `"`) {
+			s, err := strconv.Unquote(def)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("flag -%s default %s: %v", name, lit.Value, err))
-				return true
+				errs = append(errs, fmt.Sprintf("flag -%s default %s: %v", name, def, err))
+				continue
 			}
-			def = s
+			def = strconv.Quote(s)
 		}
 		out = append(out, declaredFlag{name: name, def: def})
-		return true
-	})
+	}
 	return out, errs
 }
 
@@ -119,29 +98,28 @@ func declaredFlags(t *testing.T) []declaredFlag {
 	return out
 }
 
-// The parser must handle non-literal defaults and *Var forms, and must reject
+// The parser must handle non-literal defaults, *Var forms and distinguish an
+// empty string from a string of two quote characters, and must reject
 // registrations it cannot interpret rather than skip them.
 func TestParseFlagDecls(t *testing.T) {
 	src := `package main
-
-import (
-	"flag"
-	"time"
-)
-
-var n int
 
 func main() {
 	_ = flag.String("addr", ":8080", "x")
 	_ = flag.Duration("timeout", 5 * time.Second, "x")
 	flag.IntVar(&n, "count", 3, "x")
+	_ = flag.String("empty", "", "x")
+	_ = flag.String("quotes", "\"\"", "x")
 	flag.Parse()
 }`
 	got, errs := parseFlagDecls(src)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
-	want := []declaredFlag{{"addr", ":8080"}, {"timeout", "5 * time.Second"}, {"count", "3"}}
+	want := []declaredFlag{
+		{"addr", `":8080"`}, {"timeout", "5 * time.Second"}, {"count", "3"},
+		{"empty", `""`}, {"quotes", `"\"\""`},
+	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -151,15 +129,15 @@ func main() {
 		}
 	}
 
-	bad := "package main\nimport \"flag\"\nfunc main() { flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\") }"
+	bad := "package main\nfunc main() { flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\") }"
 	if _, errs := parseFlagDecls(bad); len(errs) != 2 {
 		t.Errorf("want 2 errors for uninterpretable registrations, got %v", errs)
 	}
 }
 
 // Adding a flag, or changing a default, without updating docs/DEPLOY.md fails
-// here. Each flag needs a table row "| `-name` | `default` | ... |"; an empty
-// default is written as `""`.
+// here. Each flag needs a table row "| `-name` | `default` | ... |"; string
+// defaults are written as Go literals (`":8080"`, `""`).
 func TestDeployDocListsEveryFlagWithItsDefault(t *testing.T) {
 	b, err := os.ReadFile(deployDocPath)
 	if err != nil {
@@ -168,13 +146,9 @@ func TestDeployDocListsEveryFlagWithItsDefault(t *testing.T) {
 	doc := string(b)
 
 	for _, f := range declaredFlags(t) {
-		def := f.def
-		if def == "" {
-			def = `""`
-		}
-		row := regexp.MustCompile("(?m)^\\| `-" + regexp.QuoteMeta(f.name) + "` \\| `" + regexp.QuoteMeta(def) + "` \\|")
+		row := regexp.MustCompile("(?m)^\\| `-" + regexp.QuoteMeta(f.name) + "` \\| `" + regexp.QuoteMeta(f.def) + "` \\|")
 		if !row.MatchString(doc) {
-			t.Errorf("docs/DEPLOY.md has no table row for flag -%s with default `%s`", f.name, def)
+			t.Errorf("docs/DEPLOY.md has no table row for flag -%s with default `%s`", f.name, f.def)
 		}
 	}
 }

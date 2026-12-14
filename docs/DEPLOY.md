@@ -33,11 +33,11 @@ from a directory at run time (see below).
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-addr` | `:8080` | Listen address, in the form accepted by Go's `net/http` (`host:port` or `:port`). |
-| `-web` | `web` | Directory of static frontend files. An empty value disables the frontend. |
+| `-addr` | `":8080"` | Listen address, in the form accepted by Go's `net/http` (`host:port` or `:port`). |
+| `-web` | `"web"` | Directory of static frontend files. An empty value disables the frontend. |
 
 There are no other flags, and the server reads no environment variables or
-configuration files. The `-addr` and `-web` defaults above are checked against
+configuration files. The defaults above, written as Go literals (strings in double quotes), are checked against
 `cmd/server/main.go` by `cmd/server/deploy_doc_test.go`, so this table cannot
 drift from the code.
 
@@ -62,9 +62,9 @@ The frontend is the static site in `web/` (`index.html`, `style.css`, `js/`,
 - Every other path is served by Go's `http.FileServer` from the `-web` directory,
   so `/` returns `web/index.html`.
 
-The frontend calls the API with absolute paths such as `/api/analyze` and
-`/api/materials`, so it must be served from the root of the same origin as the
-API, which is what the single process does.
+The bundled server serves the frontend at `/`, and the frontend sends its API
+requests to root-relative paths such as `/api/analyze` and `/api/materials` on
+the same origin.
 
 The `-web` value is used as given: a relative path such as the default `web` is
 resolved against the server's working directory, so run the binary from the
