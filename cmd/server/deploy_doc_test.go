@@ -19,8 +19,9 @@ type declaredFlag struct {
 	def  string // as written in the doc: strconv.Quote for strings, source text otherwise
 }
 
-// flagCall finds every package-level flag.X( call.
-var flagCall = regexp.MustCompile(`\bflag\.(\w+)\(`)
+// flagCall finds every flag.X( call on the package-level set and every fs.X(
+// call on a FlagSet named fs, which is how run registers its flags.
+var flagCall = regexp.MustCompile(`\b(?:flag|fs)\.(\w+)\(`)
 
 // flagNonRegistering lists package-level flag identifiers known not to
 // register a flag. Any other flag.X(...) call must match flagPlain or flagVar,
@@ -31,6 +32,7 @@ var flagNonRegistering = map[string]bool{
 	"Parse": true, "Parsed": true, "Args": true, "NArg": true, "NFlag": true,
 	"Arg": true, "PrintDefaults": true, "Usage": true, "Set": true,
 	"Lookup": true, "Visit": true, "VisitAll": true,
+	"NewFlagSet": true, "SetOutput": true, "Output": true, "Name": true,
 }
 
 const (
@@ -108,6 +110,9 @@ func main() {
 	_ = flag.String("addr", ":8080", "x")
 	_ = flag.Duration("timeout", 5 * time.Second, "x")
 	flag.IntVar(&n, "count", 3, "x")
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	fs.SetOutput(w)
+	_ = fs.Bool("flagset", true, "x")
 	_ = flag.String("empty", "", "x")
 	_ = flag.String("quotes", "\"\"", "x")
 	flag.Parse()
@@ -117,7 +122,7 @@ func main() {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
 	want := []declaredFlag{
-		{"addr", `":8080"`}, {"timeout", "5 * time.Second"}, {"count", "3"},
+		{"addr", `":8080"`}, {"timeout", "5 * time.Second"}, {"count", "3"}, {"flagset", "true"},
 		{"empty", `""`}, {"quotes", `"\"\""`},
 	}
 	if len(got) != len(want) {
@@ -129,9 +134,9 @@ func main() {
 		}
 	}
 
-	bad := "package main\nfunc main() { flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\") }"
-	if _, errs := parseFlagDecls(bad); len(errs) != 2 {
-		t.Errorf("want 2 errors for uninterpretable registrations, got %v", errs)
+	bad := "package main\nfunc main() { flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\"); fs.Func(\"f\", \"x\", nil) }"
+	if _, errs := parseFlagDecls(bad); len(errs) != 3 {
+		t.Errorf("want 3 errors for uninterpretable registrations, got %v", errs)
 	}
 }
 

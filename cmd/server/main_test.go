@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const indexHTML = "<html><body>acoustics frontend</body></html>"
@@ -242,5 +247,162 @@ func TestStatusRecorderForwardsWriteHeader(t *testing.T) {
 	}
 	if under.Code != http.StatusNotFound {
 		t.Errorf("wrapped writer status = %d, want 404", under.Code)
+	}
+}
+
+// testDeadline bounds every wait on the server so a hang fails the test
+// instead of blocking it.
+const testDeadline = 10 * time.Second
+
+// startServer runs the server on an ephemeral port in the background. It
+// returns the bound address, a cancel function and a channel that receives
+// run's exit code.
+func startServer(t *testing.T, args []string, stderr *syncBuffer) (addr string, cancel context.CancelFunc, done <-chan int) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	addrCh := make(chan string, 1)
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- runServer(ctx, args, stderr, func(a net.Addr) { addrCh <- a.String() })
+	}()
+	select {
+	case addr = <-addrCh:
+	case code := <-codeCh:
+		t.Fatalf("server exited early with code %d: %s", code, stderr)
+	case <-time.After(testDeadline):
+		t.Fatal("timed out waiting for the server to listen")
+	}
+	return addr, cancel, codeCh
+}
+
+// syncBuffer is a bytes.Buffer safe for the server goroutine to write while
+// the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// waitExit waits for run to return and yields its exit code.
+func waitExit(t *testing.T, done <-chan int) int {
+	t.Helper()
+	select {
+	case code := <-done:
+		return code
+	case <-time.After(testDeadline):
+		t.Fatal("timed out waiting for run to return")
+		return -1
+	}
+}
+
+// getEventually polls url until it answers, since the accept loop may start a
+// moment after the listener is open.
+func getEventually(t *testing.T, url string) (int, string) {
+	t.Helper()
+	deadline := time.Now().Add(testDeadline)
+	for {
+		resp, err := http.Get(url)
+		if err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode, string(body)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("GET %s: %v", url, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A server on an ephemeral port answers /healthz and the frontend, then exits
+// 0 once its context is cancelled.
+func TestRunServesAndShutsDownGracefully(t *testing.T) {
+	var stderr syncBuffer
+	addr, cancel, done := startServer(t, []string{"-addr", "127.0.0.1:0", "-web", webDirWithIndex(t)}, &stderr)
+
+	if status, _ := getEventually(t, "http://"+addr+"/healthz"); status != http.StatusOK {
+		t.Errorf("/healthz status = %d, want 200", status)
+	}
+	if status, body := getEventually(t, "http://"+addr+"/"); status != http.StatusOK || !strings.Contains(body, "acoustics frontend") {
+		t.Errorf("/ = %d %q, want the index page", status, body)
+	}
+
+	cancel()
+	if code := waitExit(t, done); code != 0 {
+		t.Errorf("exit code = %d, want 0; stderr: %s", code, &stderr)
+	}
+	if !strings.Contains(stderr.String(), "shutting down") {
+		t.Errorf("stderr lacks the shutdown log: %s", &stderr)
+	}
+	// The listener must be closed after shutdown.
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		c.Close()
+		t.Errorf("server still accepts connections after shutdown")
+	}
+}
+
+// run, the entry point main calls, behaves the same without the hook.
+func TestRunReturnsZeroWhenContextAlreadyCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stderr syncBuffer
+	if code := run(ctx, []string{"-addr", "127.0.0.1:0", "-web", ""}, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0; stderr: %s", code, &stderr)
+	}
+}
+
+func TestRunAddressInUseReturnsOne(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var stderr syncBuffer
+	code := run(context.Background(), []string{"-addr", ln.Addr().String(), "-web", ""}, &stderr)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1; stderr: %s", code, &stderr)
+	}
+	if !strings.Contains(stderr.String(), "server stopped") {
+		t.Errorf("stderr lacks the failure log: %s", &stderr)
+	}
+}
+
+func TestRunBadFlagReturnsTwo(t *testing.T) {
+	for _, args := range [][]string{
+		{"-nope"},
+		{"-addr"},
+	} {
+		var stderr syncBuffer
+		if code := run(context.Background(), args, &stderr); code != 2 {
+			t.Errorf("run(%v) = %d, want 2", args, code)
+		}
+		if stderr.String() == "" {
+			t.Errorf("run(%v) wrote no diagnostic", args)
+		}
+	}
+}
+
+func TestRunHelpReturnsZeroAndPrintsUsage(t *testing.T) {
+	var stderr syncBuffer
+	if code := run(context.Background(), []string{"-h"}, &stderr); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	for _, want := range []string{"-addr", ":8080", "listen address", "-web", "directory of static frontend files"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("usage lacks %q: %s", want, &stderr)
+		}
 	}
 }

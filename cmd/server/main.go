@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,11 +22,35 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", ":8080", "listen address")
-	webDir := flag.String("web", "web", "directory of static frontend files; empty disables it")
-	flag.Parse()
+	// Shut down on SIGINT/SIGTERM so in-flight requests finish.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stderr)
+	stop()
+	os.Exit(code)
+}
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+// run parses args, serves until ctx is cancelled and then shuts down
+// gracefully. It returns the process exit code: 0 after a clean shutdown or
+// -h, 1 if listening, serving or shutting down fails, 2 on a flag error.
+func run(ctx context.Context, args []string, stderr io.Writer) int {
+	return runServer(ctx, args, stderr, nil)
+}
+
+// runServer is run with a hook: when non-nil, ready is called with the bound
+// listen address once the listener is open.
+func runServer(ctx context.Context, args []string, stderr io.Writer, ready func(net.Addr)) int {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	addr := fs.String("addr", ":8080", "listen address")
+	webDir := fs.String("web", "web", "directory of static frontend files; empty disables it")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	slog.SetDefault(logger)
 
 	srv := &http.Server{
@@ -40,27 +66,37 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	// Shut down on SIGINT/SIGTERM so in-flight requests finish.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		logger.Error("server stopped", "error", err)
+		return 1
+	}
 
+	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", *addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server stopped", "error", err)
-			os.Exit(1)
-		}
+		logger.Info("listening", "addr", ln.Addr().String())
+		serveErr <- srv.Serve(ln)
 	}()
+	if ready != nil {
+		ready(ln.Addr())
+	}
 
-	<-ctx.Done()
+	select {
+	case err := <-serveErr:
+		// Serve only returns before Shutdown on a real failure.
+		logger.Error("server stopped", "error", err)
+		return 1
+	case <-ctx.Done():
+	}
 	logger.Info("shutting down")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // newHandler assembles the server's handler: the API under /api/ and /healthz,
