@@ -31,6 +31,7 @@ See [ADR 0002](docs/adr/0002-two-regime-architecture.md).
 
 ```sh
 make rt        # print the reference room's RT60 per octave band
+go run ./cmd/acli -modes   # ...plus the modal census (-fmax sets the ceiling)
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080
@@ -56,7 +57,7 @@ Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 
 | Path | Contents |
 |---|---|
-| `cmd/acli` | CLI: reference-room RT60 (the vertical slice) |
+| `cmd/acli` | CLI: reference-room RT60 (the vertical slice); `-modes` adds the modal census |
 | `cmd/server` | HTTP entrypoint |
 | `cmd/validate` | golden-check runner, writes `VALIDATION_REPORT.md` |
 | `internal/octave` | the fixed 6-band grid and its value vector |

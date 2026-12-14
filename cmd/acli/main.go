@@ -15,6 +15,7 @@ import (
 
 	"github.com/mburdman/acustics/internal/geom"
 	"github.com/mburdman/acustics/internal/material"
+	"github.com/mburdman/acustics/internal/modal"
 	"github.com/mburdman/acustics/internal/octave"
 	"github.com/mburdman/acustics/internal/reference"
 	"github.com/mburdman/acustics/internal/stats"
@@ -27,16 +28,29 @@ func main() {
 		lz       = flag.Float64("lz", 0, "room height in m (default: the reference room's 2.63)")
 		scenario = flag.String("scenario", "untreated", "treatment: untreated | carpet-panels | optimal")
 		all      = flag.Bool("all", false, "print every scenario as a comparison table")
+		modes    = flag.Bool("modes", false, "append the modal census: mode counts, Schroeder frequency, overlaps and room proportions")
+		fmax     = flag.Float64("fmax", 0, "modal enumeration ceiling in Hz with -modes (default: modal.DefaultFMaxHz)")
 	)
 	flag.Parse()
 
-	if err := run(os.Stdout, *lx, *ly, *lz, *scenario, *all); err != nil {
+	if err := run(os.Stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
 		fmt.Fprintf(os.Stderr, "acli: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(out io.Writer, lx, ly, lz float64, scenario string, all bool) error {
+// modalOptions controls the optional modal section printed after the RT60 table.
+type modalOptions struct {
+	// Enabled turns the section on; when false run's output is the RT60 report only.
+	Enabled bool
+	// FMaxHz is the enumeration ceiling. 0 means modal.DefaultFMaxHz.
+	FMaxHz float64
+}
+
+// maxOverlapLines caps how many overlap pairs the modal section lists.
+const maxOverlapLines = 10
+
+func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalOptions) error {
 	room := reference.Room()
 	apertures := reference.Apertures()
 	custom := lx > 0 || ly > 0 || lz > 0
@@ -86,10 +100,14 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool) error {
 	}
 
 	header(out)
-	for _, p := range plans {
+	var rtMid float64 // Eyring RT_mid of the first plan: the chosen one, or untreated under -all
+	for i, p := range plans {
 		res, err := stats.Compute(g, p.plan, material.Catalog())
 		if err != nil {
 			return err
+		}
+		if i == 0 {
+			rtMid = res.EyringMid
 		}
 		if len(plans) > 1 {
 			fmt.Fprintf(out, "\n%s\n", p.name)
@@ -103,7 +121,67 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool) error {
 		fmt.Fprintf(out, "\nRT_mid (mean of 500 Hz, 1 kHz, 2 kHz): Sabine %.3f s, Eyring %.3f s\n",
 			res.SabineMid, res.EyringMid)
 	}
+
+	if mo.Enabled {
+		basis := "the " + plans[0].name + " scenario"
+		if all {
+			basis = "the untreated scenario"
+		}
+		return modalSection(out, room, mo.FMaxHz, rtMid, basis)
+	}
 	return nil
+}
+
+// modalSection prints the modal census of room. rtMid is the Eyring RT_mid the
+// Schroeder frequency is derived from and basis names the scenario it came from.
+func modalSection(out io.Writer, room geom.Room, fMaxHz, rtMid float64, basis string) error {
+	a, err := modal.Analyze(room, modal.Options{FMaxHz: fMaxHz, RTMid: rtMid})
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "\nModal analysis   f_max = %.0f Hz   c = %.1f m/s\n", a.FMaxHz, a.SpeedOfSoundMps)
+	fmt.Fprintf(out, "Modes: %d axial, %d tangential, %d oblique, %d total\n",
+		a.Counts.Axial, a.Counts.Tangential, a.Counts.Oblique, a.Counts.Total)
+	fmt.Fprintf(out, "Schroeder frequency: %.1f Hz (from Eyring RT_mid = %.3f s, %s)\n",
+		a.SchroederHz, rtMid, basis)
+
+	var axial []string
+	for _, m := range a.Modes {
+		if m.Type == modal.Axial {
+			axial = append(axial, fmt.Sprintf("%.2f Hz (%d,%d,%d)", m.FreqHz, m.NX, m.NY, m.NZ))
+			if len(axial) == 3 {
+				break
+			}
+		}
+	}
+	if len(axial) == 0 {
+		fmt.Fprintln(out, "Lowest axial modes: none below f_max")
+	} else {
+		fmt.Fprintf(out, "Lowest axial modes: %s\n", strings.Join(axial, ", "))
+	}
+
+	fmt.Fprintf(out, "\nMode overlaps closer than %.1f%%: %d\n", a.OverlapThresholdPct, len(a.Overlaps))
+	for i, o := range a.Overlaps {
+		if i == maxOverlapLines {
+			fmt.Fprintf(out, "  ... and %d more\n", len(a.Overlaps)-maxOverlapLines)
+			break
+		}
+		fmt.Fprintf(out, "  (%d,%d,%d) %.2f Hz  vs  (%d,%d,%d) %.2f Hz   delta %.2f%%\n",
+			o.A.NX, o.A.NY, o.A.NZ, o.A.FreqHz, o.B.NX, o.B.NY, o.B.NZ, o.B.FreqHz, o.DeltaPct)
+	}
+
+	p := a.Proportion
+	fmt.Fprintf(out, "\nRoom ratios: 1 : %.2f : %.2f\n", p.Ratios[1], p.Ratios[2])
+	fmt.Fprintf(out, "Bolt: %s   Bonello: %s\n", verdict(p.BoltOK), verdict(p.BonelloOK))
+	return nil
+}
+
+func verdict(ok bool) string {
+	if ok {
+		return "pass"
+	}
+	return "fail"
 }
 
 func planFor(name string) (stats.Plan, error) {
