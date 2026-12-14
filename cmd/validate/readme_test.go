@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -26,25 +28,56 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-func parseGatingCounts(t *testing.T, name, text string) (total, passing, failing int) {
-	t.Helper()
+// countGatingChecks parses the gating-check statement in text. A failing count
+// that is omitted is derived as total minus passing; an explicit one must agree.
+func countGatingChecks(text string) (total, passing, failing int, err error) {
 	m := gatingCounts.FindStringSubmatch(text)
 	if m == nil {
-		t.Fatalf("%s: no \"N gating checks, N passing\" statement found; has its wording changed?", name)
+		return 0, 0, 0, errors.New(`no "N gating checks, N passing" statement found; has its wording changed?`)
 	}
 	total, _ = strconv.Atoi(m[1])
 	passing, _ = strconv.Atoi(m[2])
-	failing = -1 // not stated
+	failing = total - passing
 	if m[3] != "" {
-		failing, _ = strconv.Atoi(m[3])
+		if stated, _ := strconv.Atoi(m[3]); stated != failing {
+			return 0, 0, 0, fmt.Errorf("states %d failing but %d gating checks, %d passing imply %d failing", stated, total, passing, failing)
+		}
+	}
+	return total, passing, failing, nil
+}
+
+func parseGatingCounts(t *testing.T, name, text string) (total, passing, failing int) {
+	t.Helper()
+	total, passing, failing, err := countGatingChecks(text)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
 	return total, passing, failing
 }
 
-func TestParseGatingCounts(t *testing.T) {
-	total, passing, failing := parseGatingCounts(t, "sample", "**Current state: 78 gating\nchecks, 77 passing, 1 failing.**")
-	if total != 78 || passing != 77 || failing != 1 {
-		t.Errorf("got %d/%d/%d, want 78/77/1", total, passing, failing)
+func TestCountGatingChecks(t *testing.T) {
+	cases := []struct {
+		name, text string
+		total      int
+		pass       int
+		fail       int
+		wantErr    bool
+	}{
+		{"explicit", "**Current state: 78 gating\nchecks, 77 passing, 1 failing.**", 78, 77, 1, false},
+		{"omitted failing is derived", "78 gating checks, 78 passing", 78, 78, 0, false},
+		{"omitted failing nonzero", "78 gating checks, 77 passing", 78, 77, 1, false},
+		{"explicit contradicts arithmetic", "78 gating checks, 78 passing, 1 failing", 0, 0, 0, true},
+		{"no statement", "nothing here", 0, 0, 0, true},
+	}
+	for _, c := range cases {
+		total, pass, fail, err := countGatingChecks(c.text)
+		if (err != nil) != c.wantErr {
+			t.Errorf("%s: err = %v, wantErr %v", c.name, err, c.wantErr)
+			continue
+		}
+		if total != c.total || pass != c.pass || fail != c.fail {
+			t.Errorf("%s: got %d/%d/%d, want %d/%d/%d", c.name, total, pass, fail, c.total, c.pass, c.fail)
+		}
 	}
 }
 
@@ -61,11 +94,8 @@ func TestReadmeMatchesValidationReport(t *testing.T) {
 	rTotal, rPass, rFail := parseGatingCounts(t, "README.md", readme)
 	vTotal, vPass, vFail := parseGatingCounts(t, "VALIDATION_REPORT.md", report)
 
-	if rTotal != vTotal || rPass != vPass {
-		t.Errorf("README.md says %d gating checks, %d passing; VALIDATION_REPORT.md says %d gating checks, %d passing",
-			rTotal, rPass, vTotal, vPass)
-	}
-	if rFail >= 0 && vFail >= 0 && rFail != vFail {
-		t.Errorf("README.md says %d failing; VALIDATION_REPORT.md says %d failing", rFail, vFail)
+	if rTotal != vTotal || rPass != vPass || rFail != vFail {
+		t.Errorf("README.md says %d gating checks, %d passing, %d failing; VALIDATION_REPORT.md says %d gating checks, %d passing, %d failing",
+			rTotal, rPass, rFail, vTotal, vPass, vFail)
 	}
 }
