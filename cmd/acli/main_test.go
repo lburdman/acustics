@@ -227,18 +227,41 @@ func decodeJSON(t *testing.T, lx, ly, lz float64, scenario string, all bool, mo 
 	if err := runJSON(&out, lx, ly, lz, scenario, all, mo); err != nil {
 		t.Fatalf("runJSON: %v", err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
+	// Unmarshal rejects malformed input and any trailing second document.
 	var doc map[string]any
-	if err := dec.Decode(&doc); err != nil {
-		t.Fatalf("output is not valid JSON: %v\n%s", err, out.String())
-	}
-	if dec.More() {
-		t.Fatalf("output holds more than one JSON document:\n%s", out.String())
-	}
-	if !json.Valid(out.Bytes()) {
-		t.Fatalf("invalid JSON:\n%s", out.String())
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("output is not exactly one valid JSON document: %v\n%s", err, out.String())
 	}
 	return doc
+}
+
+// A failing text run keeps the output written before the failure.
+func TestTextErrorsKeepPartialOutput(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(&out, 0, 0, 0, "wishful-thinking", false, modalOptions{}); err == nil {
+		t.Fatal("unknown scenario was accepted")
+	}
+	if got := out.String(); !strings.HasPrefix(got, "Room 3.00 x 2.70 x 2.63 m") || !strings.Contains(got, "Catalog ") || strings.Contains(got, "Sabine") {
+		t.Errorf("want only the room and catalog header, got:\n%s", got)
+	}
+
+	out.Reset()
+	if err := run(&out, 0, 0, 0, "untreated", false, modalOptions{Enabled: true, FMaxHz: 1e9}); err == nil {
+		t.Fatal("fmax 1e9 was accepted")
+	}
+	if got := out.String(); !strings.Contains(got, "RT_mid (mean of") || strings.Contains(got, "Modal analysis") {
+		t.Errorf("want the RT60 report without the modal section, got:\n%s", got)
+	}
+}
+
+func TestJSONErrorsWriteNothing(t *testing.T) {
+	var out bytes.Buffer
+	if err := runJSON(&out, 0, 0, 0, "wishful-thinking", false, modalOptions{}); err == nil {
+		t.Fatal("unknown scenario was accepted")
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout is not empty on error: %q", out.String())
+	}
 }
 
 func floats(t *testing.T, v any) []float64 {

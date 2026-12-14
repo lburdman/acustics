@@ -60,12 +60,15 @@ const maxOverlapLines = 10
 // JSON outputs cannot disagree.
 type report struct {
 	room     geom.Room
+	geometry geom.Geometry
 	custom   bool
 	volume   float64
 	surface  float64
 	catalog  string
 	speedMps float64
-	plans    []planResult
+	// scenarios is the resolved scenario list, in print order.
+	scenarios []scenarioPlan
+	plans     []planResult
 	// rtMid is the Eyring RT_mid of the first plan: the chosen one, or untreated under -all.
 	rtMid float64
 	// basis names the scenario rtMid came from, for the Schroeder frequency.
@@ -80,8 +83,14 @@ type planResult struct {
 	res  stats.Result
 }
 
-// compute resolves the room and scenarios and runs the RT60 and modal analyses.
-func compute(lx, ly, lz float64, scenario string, all bool, mo modalOptions) (*report, error) {
+// scenarioPlan is a named treatment plan to evaluate.
+type scenarioPlan struct {
+	name string
+	plan stats.Plan
+}
+
+// newReport resolves the room and its geometry.
+func newReport(lx, ly, lz float64) (*report, error) {
 	room := reference.Room()
 	apertures := reference.Apertures()
 	custom := lx > 0 || ly > 0 || lz > 0
@@ -96,17 +105,23 @@ func compute(lx, ly, lz float64, scenario string, all bool, mo modalOptions) (*r
 	if err != nil {
 		return nil, err
 	}
+	return &report{
+		room:     room,
+		geometry: g,
+		custom:   custom,
+		volume:   g.Volume(),
+		surface:  g.TotalArea(),
+		catalog:  material.CatalogVersion,
+		speedMps: room.SpeedOfSound(),
+	}, nil
+}
 
-	plans := []struct {
-		name string
-		plan stats.Plan
-	}{{scenario, stats.Plan{}}}
+// selectScenarios resolves the scenarios to report.
+func (r *report) selectScenarios(scenario string, all bool) error {
+	plans := []scenarioPlan{{scenario, stats.Plan{}}}
 
 	if all {
-		plans = []struct {
-			name string
-			plan stats.Plan
-		}{
+		plans = []scenarioPlan{
 			{"untreated", reference.Untreated()},
 			{"carpet-panels", reference.CarpetAndPanels()},
 			{"optimal", reference.Optimal()},
@@ -114,51 +129,76 @@ func compute(lx, ly, lz float64, scenario string, all bool, mo modalOptions) (*r
 	} else {
 		p, err := planFor(scenario)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		plans[0].plan = p
 		if plans[0].name == "" {
 			plans[0].name = "untreated" // planFor accepts the empty name as untreated
 		}
 	}
-	if custom && (all || scenario != "untreated") {
-		return nil, fmt.Errorf("the treatment scenarios are defined against the reference room's surfaces; " +
+	if r.custom && (all || scenario != "untreated") {
+		return fmt.Errorf("the treatment scenarios are defined against the reference room's surfaces; " +
 			"use -scenario untreated with custom dimensions")
 	}
+	r.scenarios = plans
+	return nil
+}
 
-	rep := &report{
-		room:     room,
-		custom:   custom,
-		volume:   g.Volume(),
-		surface:  g.TotalArea(),
-		catalog:  material.CatalogVersion,
-		speedMps: room.SpeedOfSound(),
+// computePlan evaluates the i-th scenario and records its result.
+func (r *report) computePlan(i int) (planResult, error) {
+	p := r.scenarios[i]
+	res, err := stats.Compute(r.geometry, p.plan, material.Catalog())
+	if err != nil {
+		return planResult{}, err
 	}
-	for _, p := range plans {
-		res, err := stats.Compute(g, p.plan, material.Catalog())
-		if err != nil {
+	pr := planResult{name: p.name, res: res}
+	r.plans = append(r.plans, pr)
+	if i == 0 {
+		r.rtMid = res.EyringMid
+	}
+	return pr, nil
+}
+
+// analyzeModal runs the modal census from the first scenario's RT_mid.
+func (r *report) analyzeModal(mo modalOptions, all bool) error {
+	r.basis = "the " + r.scenarios[0].name + " scenario"
+	if all {
+		r.basis = "the untreated scenario"
+	}
+	a, err := modal.Analyze(r.room, modal.Options{FMaxHz: mo.FMaxHz, RTMid: r.rtMid})
+	if err != nil {
+		return err
+	}
+	r.modal = &a
+	return nil
+}
+
+// compute runs every stage; the JSON path writes nothing unless all succeed.
+func compute(lx, ly, lz float64, scenario string, all bool, mo modalOptions) (*report, error) {
+	rep, err := newReport(lx, ly, lz)
+	if err != nil {
+		return nil, err
+	}
+	if err := rep.selectScenarios(scenario, all); err != nil {
+		return nil, err
+	}
+	for i := range rep.scenarios {
+		if _, err := rep.computePlan(i); err != nil {
 			return nil, err
 		}
-		rep.plans = append(rep.plans, planResult{name: p.name, res: res})
 	}
-	rep.rtMid = rep.plans[0].res.EyringMid
-
 	if mo.Enabled {
-		rep.basis = "the " + plans[0].name + " scenario"
-		if all {
-			rep.basis = "the untreated scenario"
-		}
-		a, err := modal.Analyze(room, modal.Options{FMaxHz: mo.FMaxHz, RTMid: rep.rtMid})
-		if err != nil {
+		if err := rep.analyzeModal(mo, all); err != nil {
 			return nil, err
 		}
-		rep.modal = &a
 	}
 	return rep, nil
 }
 
+// run writes the text report, emitting each section as soon as its stage
+// succeeds so a later failure leaves the same partial output as before.
 func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalOptions) error {
-	rep, err := compute(lx, ly, lz, scenario, all, mo)
+	rep, err := newReport(lx, ly, lz)
 	if err != nil {
 		return err
 	}
@@ -170,9 +210,17 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 	}
 	fmt.Fprintf(out, "Catalog %s   c = %.1f m/s\n\n", rep.catalog, rep.speedMps)
 
+	if err := rep.selectScenarios(scenario, all); err != nil {
+		return err
+	}
+
 	header(out)
-	for _, p := range rep.plans {
-		if len(rep.plans) > 1 {
+	for i := range rep.scenarios {
+		p, err := rep.computePlan(i)
+		if err != nil {
+			return err
+		}
+		if len(rep.scenarios) > 1 {
 			fmt.Fprintf(out, "\n%s\n", p.name)
 		}
 		row(out, "Sabine", p.res.Sabine, p.res.SabineMid)
@@ -185,7 +233,10 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 			res.SabineMid, res.EyringMid)
 	}
 
-	if rep.modal != nil {
+	if mo.Enabled {
+		if err := rep.analyzeModal(mo, all); err != nil {
+			return err
+		}
 		modalSection(out, *rep.modal, rep.rtMid, rep.basis)
 	}
 	return nil
