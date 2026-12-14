@@ -313,12 +313,23 @@ func getEventually(t *testing.T, url string) (int, string) {
 	t.Helper()
 	deadline := time.Now().Add(testDeadline)
 	for {
-		resp, err := http.Get(url)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("building request for %s: %v", url, err)
+		}
+		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
-			body, _ := io.ReadAll(resp.Body)
+			body, rerr := io.ReadAll(resp.Body)
 			resp.Body.Close()
+			cancel()
+			if rerr != nil {
+				t.Fatalf("reading body of GET %s: %v", url, rerr)
+			}
 			return resp.StatusCode, string(body)
 		}
+		cancel()
 		if time.Now().After(deadline) {
 			t.Fatalf("GET %s: %v", url, err)
 		}

@@ -66,17 +66,20 @@ func runServer(ctx context.Context, args []string, stderr io.Writer, ready func(
 		IdleTimeout:       60 * time.Second,
 	}
 
-	ln, err := net.Listen("tcp", srv.Addr)
+	// http.Server.ListenAndServe treats an empty address as ":http"; keep that.
+	listenAddr := srv.Addr
+	if listenAddr == "" {
+		listenAddr = ":http"
+	}
+	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		logger.Error("server stopped", "error", err)
 		return 1
 	}
 
+	logger.Info("listening", "addr", ln.Addr().String())
 	serveErr := make(chan error, 1)
-	go func() {
-		logger.Info("listening", "addr", ln.Addr().String())
-		serveErr <- srv.Serve(ln)
-	}()
+	go func() { serveErr <- srv.Serve(ln) }()
 	if ready != nil {
 		ready(ln.Addr())
 	}
@@ -94,6 +97,12 @@ func runServer(ctx context.Context, args []string, stderr io.Writer, ready func(
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "error", err)
+		return 1
+	}
+	// Serve closes the listener before it returns, even when Shutdown ran
+	// first; wait for it so run does not return with the socket still open.
+	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("server stopped", "error", err)
 		return 1
 	}
 	return 0

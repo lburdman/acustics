@@ -19,9 +19,41 @@ type declaredFlag struct {
 	def  string // as written in the doc: strconv.Quote for strings, source text otherwise
 }
 
-// flagCall finds every flag.X( call on the package-level set and every fs.X(
-// call on a FlagSet named fs, which is how run registers its flags.
-var flagCall = regexp.MustCompile(`\b(?:flag|fs)\.(\w+)\(`)
+var (
+	// flagSetNew: name := flag.NewFlagSet(...)
+	flagSetNew = regexp.MustCompile(`\b(\w+)\s*:?=\s*flag\.NewFlagSet\(`)
+	// flagSetTyped: a variable or parameter declared as a (pointer to) FlagSet.
+	flagSetTyped = regexp.MustCompile(`\b(\w+)\s+\*?flag\.FlagSet\b`)
+	// flagSetAlias: name := other (a plain copy of an identifier).
+	flagSetAlias = regexp.MustCompile(`(?m)\b(\w+)\s*:?=\s*(\w+)\s*$`)
+)
+
+// flagReceivers returns the identifiers that denote a flag set in src: the
+// package-level "flag", every variable initialised by flag.NewFlagSet or
+// declared as a flag.FlagSet, and plain aliases of those, so a registration
+// through a renamed receiver is still seen.
+func flagReceivers(src string) map[string]bool {
+	recv := map[string]bool{"flag": true}
+	for _, m := range flagSetNew.FindAllStringSubmatch(src, -1) {
+		recv[m[1]] = true
+	}
+	for _, m := range flagSetTyped.FindAllStringSubmatch(src, -1) {
+		recv[m[1]] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, m := range flagSetAlias.FindAllStringSubmatch(src, -1) {
+			if recv[m[2]] && !recv[m[1]] {
+				recv[m[1]] = true
+				changed = true
+			}
+		}
+	}
+	return recv
+}
+
+// anyCall finds every X.Y( call; flagReceivers decides which X are flag sets.
+var anyCall = regexp.MustCompile(`\b(\w+)\.(\w+)\(`)
 
 // flagNonRegistering lists package-level flag identifiers known not to
 // register a flag. Any other flag.X(...) call must match flagPlain or flagVar,
@@ -55,19 +87,23 @@ var flagVar = regexp.MustCompile(`^` + flagTypes + `Var\(\s*[^,]+,\s*` + flagNam
 func parseFlagDecls(src string) ([]declaredFlag, []string) {
 	var out []declaredFlag
 	var errs []string
-	for _, loc := range flagCall.FindAllStringSubmatchIndex(src, -1) {
-		fn := src[loc[2]:loc[3]]
+	recv := flagReceivers(src)
+	for _, loc := range anyCall.FindAllStringSubmatchIndex(src, -1) {
+		if !recv[src[loc[2]:loc[3]]] {
+			continue
+		}
+		fn := src[loc[4]:loc[5]]
 		if flagNonRegistering[fn] {
 			continue
 		}
-		rest := src[loc[2]:]
+		rest := src[loc[4]:]
 		m := flagPlain.FindStringSubmatch(rest)
 		if m == nil {
 			m = flagVar.FindStringSubmatch(rest)
 		}
 		if m == nil {
 			end := min(len(rest), 80)
-			errs = append(errs, fmt.Sprintf("cannot interpret flag registration %q; extend the regexps in deploy_doc_test.go", "flag."+rest[:end]))
+			errs = append(errs, fmt.Sprintf("cannot interpret flag registration %q; extend the regexps in deploy_doc_test.go", src[loc[2]:loc[3]]+"."+rest[:end]))
 			continue
 		}
 		name, def := m[1], m[2]
@@ -134,9 +170,19 @@ func main() {
 		}
 	}
 
-	bad := "package main\nfunc main() { flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\"); fs.Func(\"f\", \"x\", nil) }"
+	bad := "package main\nfunc main() { fs := flag.NewFlagSet(\"x\", 0); flag.Var(nil, \"v\", \"x\"); flag.String(name, \"\", \"x\"); fs.Func(\"f\", \"x\", nil) }"
 	if _, errs := parseFlagDecls(bad); len(errs) != 3 {
 		t.Errorf("want 3 errors for uninterpretable registrations, got %v", errs)
+	}
+
+	// A registration through a renamed or aliased receiver must be seen too.
+	alias := "package main\nfunc main() {\n\tfs := flag.NewFlagSet(\"x\", 0)\n\textra := fs\n\textra.Func(\"extra\", \"help\", nil)\n\t_ = extra.String(\"other\", \"d\", \"x\")\n}\nfunc reg(set *flag.FlagSet) { set.Int(\"n\", 1, \"x\"); set.Func(\"g\", \"x\", nil) }"
+	got2, errs2 := parseFlagDecls(alias)
+	if len(errs2) != 2 {
+		t.Errorf("want 2 errors for Func via alias and typed param, got %v", errs2)
+	}
+	if len(got2) != 2 || got2[0].name != "other" || got2[1].name != "n" {
+		t.Errorf("alias registrations not found: %v", got2)
 	}
 }
 
