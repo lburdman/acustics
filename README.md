@@ -38,6 +38,9 @@ make serve     # HTTP API on :8080
 make ci        # lint + build + test + validate, exactly what CI runs
 ```
 
+To build, run and smoke-test the server and its frontend, see
+[docs/DEPLOY.md](docs/DEPLOY.md).
+
 Go 1.24+ is the only requirement. The core has **no third-party dependencies**
 and makes no network calls; the material catalog is embedded in the binary.
 
