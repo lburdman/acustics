@@ -32,6 +32,7 @@ See [ADR 0002](docs/adr/0002-two-regime-architecture.md).
 ```sh
 make rt        # print the reference room's RT60 per octave band
 go run ./cmd/acli -modes   # ...plus the modal census (-fmax sets the ceiling)
+go run ./cmd/acli -all -modes -json   # the same report as one JSON document
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080

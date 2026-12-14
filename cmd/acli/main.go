@@ -7,6 +7,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -30,10 +31,15 @@ func main() {
 		all      = flag.Bool("all", false, "print every scenario as a comparison table")
 		modes    = flag.Bool("modes", false, "append the modal census: mode counts, Schroeder frequency, overlaps and room proportions")
 		fmax     = flag.Float64("fmax", 0, "modal enumeration ceiling in Hz with -modes (default: modal.DefaultFMaxHz)")
+		asJSON   = flag.Bool("json", false, "write one JSON document to stdout instead of the text tables")
 	)
 	flag.Parse()
 
-	if err := run(os.Stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
+	render := run
+	if *asJSON {
+		render = runJSON
+	}
+	if err := render(os.Stdout, *lx, *ly, *lz, *scenario, *all, modalOptions{Enabled: *modes, FMaxHz: *fmax}); err != nil {
 		fmt.Fprintf(os.Stderr, "acli: %v\n", err)
 		os.Exit(1)
 	}
@@ -50,7 +56,32 @@ type modalOptions struct {
 // maxOverlapLines caps how many overlap pairs the modal section lists.
 const maxOverlapLines = 10
 
-func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalOptions) error {
+// report holds everything run and runJSON print, computed once so the text and
+// JSON outputs cannot disagree.
+type report struct {
+	room     geom.Room
+	custom   bool
+	volume   float64
+	surface  float64
+	catalog  string
+	speedMps float64
+	plans    []planResult
+	// rtMid is the Eyring RT_mid of the first plan: the chosen one, or untreated under -all.
+	rtMid float64
+	// basis names the scenario rtMid came from, for the Schroeder frequency.
+	basis string
+	// modal is the modal census, nil unless -modes was given.
+	modal *modal.Analysis
+}
+
+// planResult is one scenario and its RT60 result.
+type planResult struct {
+	name string
+	res  stats.Result
+}
+
+// compute resolves the room and scenarios and runs the RT60 and modal analyses.
+func compute(lx, ly, lz float64, scenario string, all bool, mo modalOptions) (*report, error) {
 	room := reference.Room()
 	apertures := reference.Apertures()
 	custom := lx > 0 || ly > 0 || lz > 0
@@ -63,15 +94,8 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 
 	g, err := geom.New(room, apertures)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	fmt.Fprintf(out, "Room %.2f x %.2f x %.2f m   V = %.3f m3   S = %.3f m2\n",
-		room.Lx, room.Ly, room.Lz, g.Volume(), g.TotalArea())
-	if custom {
-		fmt.Fprintln(out, "(custom room: no door or window, every surface on its default material)")
-	}
-	fmt.Fprintf(out, "Catalog %s   c = %.1f m/s\n\n", material.CatalogVersion, room.SpeedOfSound())
 
 	plans := []struct {
 		name string
@@ -90,7 +114,7 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 	} else {
 		p, err := planFor(scenario)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		plans[0].plan = p
 		if plans[0].name == "" {
@@ -98,51 +122,185 @@ func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalO
 		}
 	}
 	if custom && (all || scenario != "untreated") {
-		return fmt.Errorf("the treatment scenarios are defined against the reference room's surfaces; " +
+		return nil, fmt.Errorf("the treatment scenarios are defined against the reference room's surfaces; " +
 			"use -scenario untreated with custom dimensions")
 	}
 
-	header(out)
-	var rtMid float64 // Eyring RT_mid of the first plan: the chosen one, or untreated under -all
-	for i, p := range plans {
+	rep := &report{
+		room:     room,
+		custom:   custom,
+		volume:   g.Volume(),
+		surface:  g.TotalArea(),
+		catalog:  material.CatalogVersion,
+		speedMps: room.SpeedOfSound(),
+	}
+	for _, p := range plans {
 		res, err := stats.Compute(g, p.plan, material.Catalog())
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if i == 0 {
-			rtMid = res.EyringMid
-		}
-		if len(plans) > 1 {
-			fmt.Fprintf(out, "\n%s\n", p.name)
-		}
-		row(out, "Sabine", res.Sabine, res.SabineMid)
-		row(out, "Eyring", res.Eyring, res.EyringMid)
+		rep.plans = append(rep.plans, planResult{name: p.name, res: res})
 	}
-
-	if len(plans) == 1 {
-		res, _ := stats.Compute(g, plans[0].plan, material.Catalog())
-		fmt.Fprintf(out, "\nRT_mid (mean of 500 Hz, 1 kHz, 2 kHz): Sabine %.3f s, Eyring %.3f s\n",
-			res.SabineMid, res.EyringMid)
-	}
+	rep.rtMid = rep.plans[0].res.EyringMid
 
 	if mo.Enabled {
-		basis := "the " + plans[0].name + " scenario"
+		rep.basis = "the " + plans[0].name + " scenario"
 		if all {
-			basis = "the untreated scenario"
+			rep.basis = "the untreated scenario"
 		}
-		return modalSection(out, room, mo.FMaxHz, rtMid, basis)
+		a, err := modal.Analyze(room, modal.Options{FMaxHz: mo.FMaxHz, RTMid: rep.rtMid})
+		if err != nil {
+			return nil, err
+		}
+		rep.modal = &a
 	}
-	return nil
+	return rep, nil
 }
 
-// modalSection prints the modal census of room. rtMid is the Eyring RT_mid the
-// Schroeder frequency is derived from and basis names the scenario it came from.
-func modalSection(out io.Writer, room geom.Room, fMaxHz, rtMid float64, basis string) error {
-	a, err := modal.Analyze(room, modal.Options{FMaxHz: fMaxHz, RTMid: rtMid})
+func run(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalOptions) error {
+	rep, err := compute(lx, ly, lz, scenario, all, mo)
 	if err != nil {
 		return err
 	}
 
+	fmt.Fprintf(out, "Room %.2f x %.2f x %.2f m   V = %.3f m3   S = %.3f m2\n",
+		rep.room.Lx, rep.room.Ly, rep.room.Lz, rep.volume, rep.surface)
+	if rep.custom {
+		fmt.Fprintln(out, "(custom room: no door or window, every surface on its default material)")
+	}
+	fmt.Fprintf(out, "Catalog %s   c = %.1f m/s\n\n", rep.catalog, rep.speedMps)
+
+	header(out)
+	for _, p := range rep.plans {
+		if len(rep.plans) > 1 {
+			fmt.Fprintf(out, "\n%s\n", p.name)
+		}
+		row(out, "Sabine", p.res.Sabine, p.res.SabineMid)
+		row(out, "Eyring", p.res.Eyring, p.res.EyringMid)
+	}
+
+	if len(rep.plans) == 1 {
+		res := rep.plans[0].res
+		fmt.Fprintf(out, "\nRT_mid (mean of 500 Hz, 1 kHz, 2 kHz): Sabine %.3f s, Eyring %.3f s\n",
+			res.SabineMid, res.EyringMid)
+	}
+
+	if rep.modal != nil {
+		modalSection(out, *rep.modal, rep.rtMid, rep.basis)
+	}
+	return nil
+}
+
+// jsonReport is the document -json prints. Field names follow internal/api/dto.go.
+type jsonReport struct {
+	Room            geom.Room      `json:"room"`
+	VolumeM3        float64        `json:"volumeM3"`
+	TotalAreaM2     float64        `json:"totalAreaM2"`
+	CatalogVersion  string         `json:"catalogVersion"`
+	SpeedOfSoundMps float64        `json:"speedOfSoundMps"`
+	BandsHz         []float64      `json:"bandsHz"`
+	Scenarios       []jsonScenario `json:"scenarios"`
+	Modal           *jsonModal     `json:"modal,omitempty"`
+}
+
+// jsonScenario is one scenario's RT60 per octave band (ordered as bandsHz) and RT_mid.
+type jsonScenario struct {
+	Name  string   `json:"name"`
+	RT60  jsonRT60 `json:"rt60"`
+	RTMid jsonMid  `json:"rtMid"`
+}
+
+type jsonRT60 struct {
+	Sabine octave.Values `json:"sabine"`
+	Eyring octave.Values `json:"eyring"`
+}
+
+type jsonMid struct {
+	Sabine float64 `json:"sabine"`
+	Eyring float64 `json:"eyring"`
+}
+
+// jsonModal is the modal census: the fields of the text section, with the full
+// overlap list rather than the first maxOverlapLines.
+type jsonModal struct {
+	FMaxHz              float64          `json:"fMaxHz"`
+	SpeedOfSoundMps     float64          `json:"speedOfSoundMps"`
+	ModeCounts          modal.Counts     `json:"modeCounts"`
+	SchroederHz         float64          `json:"schroederHz"`
+	RTMidEyring         float64          `json:"rtMidEyring"`
+	RTMidBasis          string           `json:"rtMidBasis"`
+	LowestAxialModes    []modal.Mode     `json:"lowestAxialModes"`
+	OverlapThresholdPct float64          `json:"overlapThresholdPct"`
+	Overlaps            []modal.Overlap  `json:"overlaps"`
+	Proportion          modal.Proportion `json:"proportion"`
+}
+
+// runJSON writes the same report run prints as a single JSON document.
+func runJSON(out io.Writer, lx, ly, lz float64, scenario string, all bool, mo modalOptions) error {
+	rep, err := compute(lx, ly, lz, scenario, all, mo)
+	if err != nil {
+		return err
+	}
+
+	doc := jsonReport{
+		Room:            rep.room,
+		VolumeM3:        rep.volume,
+		TotalAreaM2:     rep.surface,
+		CatalogVersion:  rep.catalog,
+		SpeedOfSoundMps: rep.speedMps,
+		Scenarios:       make([]jsonScenario, 0, len(rep.plans)),
+	}
+	for _, b := range octave.Bands() {
+		doc.BandsHz = append(doc.BandsHz, b.Hz())
+	}
+	for _, p := range rep.plans {
+		doc.Scenarios = append(doc.Scenarios, jsonScenario{
+			Name:  p.name,
+			RT60:  jsonRT60{Sabine: p.res.Sabine, Eyring: p.res.Eyring},
+			RTMid: jsonMid{Sabine: p.res.SabineMid, Eyring: p.res.EyringMid},
+		})
+	}
+	if a := rep.modal; a != nil {
+		m := &jsonModal{
+			FMaxHz:              a.FMaxHz,
+			SpeedOfSoundMps:     a.SpeedOfSoundMps,
+			ModeCounts:          a.Counts,
+			SchroederHz:         a.SchroederHz,
+			RTMidEyring:         rep.rtMid,
+			RTMidBasis:          rep.basis,
+			LowestAxialModes:    lowestAxial(a.Modes, 3),
+			OverlapThresholdPct: a.OverlapThresholdPct,
+			Overlaps:            a.Overlaps,
+			Proportion:          a.Proportion,
+		}
+		if m.Overlaps == nil {
+			m.Overlaps = []modal.Overlap{}
+		}
+		doc.Modal = m
+	}
+
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(doc)
+}
+
+// lowestAxial returns up to n axial modes of modes, which are sorted by frequency.
+func lowestAxial(modes []modal.Mode, n int) []modal.Mode {
+	axial := []modal.Mode{}
+	for _, m := range modes {
+		if m.Type == modal.Axial {
+			axial = append(axial, m)
+			if len(axial) == n {
+				break
+			}
+		}
+	}
+	return axial
+}
+
+// modalSection prints the modal census a. rtMid is the Eyring RT_mid the
+// Schroeder frequency is derived from and basis names the scenario it came from.
+func modalSection(out io.Writer, a modal.Analysis, rtMid float64, basis string) {
 	fmt.Fprintf(out, "\nModal analysis   f_max = %g Hz   c = %.1f m/s\n", a.FMaxHz, a.SpeedOfSoundMps)
 	fmt.Fprintf(out, "Modes: %d axial, %d tangential, %d oblique, %d total\n",
 		a.Counts.Axial, a.Counts.Tangential, a.Counts.Oblique, a.Counts.Total)
@@ -150,13 +308,8 @@ func modalSection(out io.Writer, room geom.Room, fMaxHz, rtMid float64, basis st
 		a.SchroederHz, rtMid, basis)
 
 	var axial []string
-	for _, m := range a.Modes {
-		if m.Type == modal.Axial {
-			axial = append(axial, fmt.Sprintf("%.2f Hz (%d,%d,%d)", m.FreqHz, m.NX, m.NY, m.NZ))
-			if len(axial) == 3 {
-				break
-			}
-		}
+	for _, m := range lowestAxial(a.Modes, 3) {
+		axial = append(axial, fmt.Sprintf("%.2f Hz (%d,%d,%d)", m.FreqHz, m.NX, m.NY, m.NZ))
 	}
 	if len(axial) == 0 {
 		fmt.Fprintln(out, "Lowest axial modes: none below f_max")
@@ -177,7 +330,6 @@ func modalSection(out io.Writer, room geom.Room, fMaxHz, rtMid float64, basis st
 	p := a.Proportion
 	fmt.Fprintf(out, "\nRoom ratios: 1 : %.2f : %.2f\n", p.Ratios[1], p.Ratios[2])
 	fmt.Fprintf(out, "Bolt: %s   Bonello: %s\n", verdict(p.BoltOK), verdict(p.BonelloOK))
-	return nil
 }
 
 func verdict(ok bool) string {

@@ -2,11 +2,19 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mburdman/acustics/internal/geom"
+	"github.com/mburdman/acustics/internal/material"
+	"github.com/mburdman/acustics/internal/octave"
+	"github.com/mburdman/acustics/internal/reference"
+	"github.com/mburdman/acustics/internal/stats"
 )
 
 // The vertical slice is the one thing that must work even if nothing else does,
@@ -208,6 +216,159 @@ func TestModesRejectsAnExcessiveFMax(t *testing.T) {
 	var out bytes.Buffer
 	if err := run(&out, 0, 0, 0, "untreated", false, modalOptions{Enabled: true, FMaxHz: 1e9}); err == nil {
 		t.Fatal("fmax 1e9 was accepted")
+	}
+}
+
+// decodeJSON runs runJSON and decodes its output, failing unless it is exactly
+// one valid JSON document.
+func decodeJSON(t *testing.T, lx, ly, lz float64, scenario string, all bool, mo modalOptions) map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	if err := runJSON(&out, lx, ly, lz, scenario, all, mo); err != nil {
+		t.Fatalf("runJSON: %v", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, out.String())
+	}
+	if dec.More() {
+		t.Fatalf("output holds more than one JSON document:\n%s", out.String())
+	}
+	if !json.Valid(out.Bytes()) {
+		t.Fatalf("invalid JSON:\n%s", out.String())
+	}
+	return doc
+}
+
+func floats(t *testing.T, v any) []float64 {
+	t.Helper()
+	arr, ok := v.([]any)
+	if !ok {
+		t.Fatalf("want an array, got %T", v)
+	}
+	out := make([]float64, len(arr))
+	for i, x := range arr {
+		out[i], ok = x.(float64)
+		if !ok {
+			t.Fatalf("element %d is %T, want a number", i, x)
+		}
+	}
+	return out
+}
+
+func TestJSONMatchesStatsComputeForTheReferenceRoom(t *testing.T) {
+	doc := decodeJSON(t, 0, 0, 0, "untreated", false, modalOptions{})
+
+	g, err := geom.New(reference.Room(), reference.Apertures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := stats.Compute(g, reference.Untreated(), material.Catalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if doc["volumeM3"] != want.VolumeM3 || doc["totalAreaM2"] != want.TotalAreaM2 {
+		t.Errorf("volume/surface = %v/%v, want %v/%v", doc["volumeM3"], doc["totalAreaM2"], want.VolumeM3, want.TotalAreaM2)
+	}
+	room := doc["room"].(map[string]any)
+	if room["lx"] != 3.0 || room["ly"] != 2.7 || room["lz"] != 2.63 {
+		t.Errorf("room = %v, want 3 x 2.7 x 2.63", room)
+	}
+	if bands := floats(t, doc["bandsHz"]); len(bands) != 6 || bands[0] != 125 || bands[5] != 4000 {
+		t.Errorf("bandsHz = %v, want 125..4000", bands)
+	}
+	if _, ok := doc["modal"]; ok {
+		t.Error("modal census present without -modes")
+	}
+
+	scenarios := doc["scenarios"].([]any)
+	if len(scenarios) != 1 {
+		t.Fatalf("%d scenarios, want 1", len(scenarios))
+	}
+	s := scenarios[0].(map[string]any)
+	if s["name"] != "untreated" {
+		t.Errorf("scenario name = %v", s["name"])
+	}
+	rt60 := s["rt60"].(map[string]any)
+	for name, v := range map[string]octave.Values{"sabine": want.Sabine, "eyring": want.Eyring} {
+		got := floats(t, rt60[name])
+		for i, b := range octave.Bands() {
+			if got[i] != v[b] {
+				t.Errorf("%s[%v] = %v, want %v", name, b, got[i], v[b])
+			}
+		}
+	}
+	mid := s["rtMid"].(map[string]any)
+	if mid["sabine"] != want.SabineMid || mid["eyring"] != want.EyringMid {
+		t.Errorf("rtMid = %v, want %v/%v", mid, want.SabineMid, want.EyringMid)
+	}
+}
+
+func TestJSONAllListsEveryScenario(t *testing.T) {
+	doc := decodeJSON(t, 0, 0, 0, "untreated", true, modalOptions{})
+	var names []string
+	for _, s := range doc["scenarios"].([]any) {
+		names = append(names, s.(map[string]any)["name"].(string))
+	}
+	if want := []string{"untreated", "carpet-panels", "optimal"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("scenarios = %v, want %v", names, want)
+	}
+}
+
+func TestJSONModesAddsTheCensus(t *testing.T) {
+	doc := decodeJSON(t, 0, 0, 0, "untreated", false, modalOptions{Enabled: true})
+	m, ok := doc["modal"].(map[string]any)
+	if !ok {
+		t.Fatalf("no modal census: %v", doc)
+	}
+	if m["fMaxHz"] != 300.0 {
+		t.Errorf("fMaxHz = %v, want 300", m["fMaxHz"])
+	}
+	counts := m["modeCounts"].(map[string]any)
+	want := map[string]float64{"axial": 13, "tangential": 42, "oblique": 37, "total": 92}
+	for k, v := range want {
+		if counts[k] != v {
+			t.Errorf("modeCounts[%s] = %v, want %v", k, counts[k], v)
+		}
+	}
+	if sch, _ := m["schroederHz"].(float64); sch <= 0 {
+		t.Errorf("schroederHz = %v", m["schroederHz"])
+	}
+	if m["rtMidBasis"] != "the untreated scenario" {
+		t.Errorf("rtMidBasis = %v", m["rtMidBasis"])
+	}
+	if axial := m["lowestAxialModes"].([]any); len(axial) != 3 || axial[0].(map[string]any)["freqHz"].(float64) < 57 {
+		t.Errorf("lowestAxialModes = %v", axial)
+	}
+	found := false
+	for _, o := range m["overlaps"].([]any) {
+		om := o.(map[string]any)
+		a, b := om["a"].(map[string]any), om["b"].(map[string]any)
+		if a["nx"] == 0.0 && a["ny"] == 1.0 && a["nz"] == 0.0 && b["nx"] == 0.0 && b["ny"] == 0.0 && b["nz"] == 1.0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("overlap (0,1,0)/(0,0,1) missing: %v", m["overlaps"])
+	}
+	p := m["proportion"].(map[string]any)
+	if len(floats(t, p["ratios"])) != 3 {
+		t.Errorf("proportion ratios = %v", p["ratios"])
+	}
+	if _, ok := p["boltOk"].(bool); !ok {
+		t.Errorf("boltOk missing: %v", p)
+	}
+}
+
+func TestJSONRejectsAnUnknownScenario(t *testing.T) {
+	var out bytes.Buffer
+	if err := runJSON(&out, 0, 0, 0, "wishful-thinking", false, modalOptions{}); err == nil {
+		t.Fatal("an unknown scenario was accepted")
+	}
+	if out.Len() != 0 {
+		t.Errorf("output written despite the error: %q", out.String())
 	}
 }
 
