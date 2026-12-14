@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"regexp"
 	"strconv"
@@ -19,41 +22,101 @@ type declaredFlag struct {
 	def  string // as written in the doc: strconv.Quote for strings, source text otherwise
 }
 
-var (
-	// flagSetNew: name := flag.NewFlagSet(...)
-	flagSetNew = regexp.MustCompile(`\b(\w+)\s*:?=\s*flag\.NewFlagSet\(`)
-	// flagSetTyped: a variable or parameter declared as a (pointer to) FlagSet.
-	flagSetTyped = regexp.MustCompile(`\b(\w+)\s+\*?flag\.FlagSet\b`)
-	// flagSetAlias: name := other (a plain copy of an identifier).
-	flagSetAlias = regexp.MustCompile(`(?m)\b(\w+)\s*:?=\s*(\w+)\s*$`)
-)
+// isFlagSetType reports whether e is flag.FlagSet or *flag.FlagSet.
+func isFlagSetType(e ast.Expr) bool {
+	if st, ok := e.(*ast.StarExpr); ok {
+		e = st.X
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "flag" && sel.Sel.Name == "FlagSet"
+}
 
-// flagReceivers returns the identifiers that denote a flag set in src: the
-// package-level "flag", every variable initialised by flag.NewFlagSet or
-// declared as a flag.FlagSet, and plain aliases of those, so a registration
+// isFlagSetValue reports whether e evaluates to a flag set: flag.NewFlagSet(...),
+// new(flag.FlagSet), a flag.FlagSet literal (optionally address-taken), or an
+// identifier already known to be a flag set.
+func isFlagSetValue(e ast.Expr, recv map[string]bool) bool {
+	switch v := e.(type) {
+	case *ast.ParenExpr:
+		return isFlagSetValue(v.X, recv)
+	case *ast.UnaryExpr:
+		return v.Op == token.AND && isFlagSetValue(v.X, recv)
+	case *ast.CompositeLit:
+		return isFlagSetType(v.Type)
+	case *ast.Ident:
+		return recv[v.Name]
+	case *ast.CallExpr:
+		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "new" && len(v.Args) == 1 {
+			return isFlagSetType(v.Args[0])
+		}
+		if sel, ok := v.Fun.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "flag" && sel.Sel.Name == "NewFlagSet" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// flagReceivers returns the identifiers that denote a flag set in file: the
+// package-level "flag", every variable, parameter or field of type
+// flag.FlagSet, and every variable initialised from a flag set expression
+// (including plain aliases, whatever the line layout), so a registration
 // through a renamed receiver is still seen.
-func flagReceivers(src string) map[string]bool {
+func flagReceivers(file *ast.File) map[string]bool {
 	recv := map[string]bool{"flag": true}
-	for _, m := range flagSetNew.FindAllStringSubmatch(src, -1) {
-		recv[m[1]] = true
-	}
-	for _, m := range flagSetTyped.FindAllStringSubmatch(src, -1) {
-		recv[m[1]] = true
-	}
 	for changed := true; changed; {
 		changed = false
-		for _, m := range flagSetAlias.FindAllStringSubmatch(src, -1) {
-			if recv[m[2]] && !recv[m[1]] {
-				recv[m[1]] = true
+		add := func(id *ast.Ident) {
+			if id.Name != "_" && !recv[id.Name] {
+				recv[id.Name] = true
 				changed = true
 			}
 		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.Field:
+				if isFlagSetType(v.Type) {
+					for _, id := range v.Names {
+						add(id)
+					}
+				}
+			case *ast.ValueSpec:
+				for i, id := range v.Names {
+					if (v.Type != nil && isFlagSetType(v.Type)) ||
+						(i < len(v.Values) && isFlagSetValue(v.Values[i], recv)) {
+						add(id)
+					}
+				}
+			case *ast.AssignStmt:
+				if len(v.Lhs) == len(v.Rhs) {
+					for i, l := range v.Lhs {
+						if id, ok := l.(*ast.Ident); ok && isFlagSetValue(v.Rhs[i], recv) {
+							add(id)
+						}
+					}
+				}
+			}
+			return true
+		})
 	}
 	return recv
 }
 
-// anyCall finds every X.Y( call; flagReceivers decides which X are flag sets.
-var anyCall = regexp.MustCompile(`\b(\w+)\.(\w+)\(`)
+// receiverName returns the name of a method-call operand that denotes a flag
+// set: a known identifier, or a selector (s.fs) whose field name is known.
+func receiverName(x ast.Expr, recv map[string]bool) (string, bool) {
+	switch v := x.(type) {
+	case *ast.Ident:
+		return v.Name, recv[v.Name]
+	case *ast.SelectorExpr:
+		return v.Sel.Name, recv[v.Sel.Name]
+	}
+	return "", false
+}
 
 // flagNonRegistering lists package-level flag identifiers known not to
 // register a flag. Any other flag.X(...) call must match flagPlain or flagVar,
@@ -87,23 +150,37 @@ var flagVar = regexp.MustCompile(`^` + flagTypes + `Var\(\s*[^,]+,\s*` + flagNam
 func parseFlagDecls(src string) ([]declaredFlag, []string) {
 	var out []declaredFlag
 	var errs []string
-	recv := flagReceivers(src)
-	for _, loc := range anyCall.FindAllStringSubmatchIndex(src, -1) {
-		if !recv[src[loc[2]:loc[3]]] {
-			continue
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, 0)
+	if err != nil {
+		return nil, []string{fmt.Sprintf("parsing source: %v", err)}
+	}
+	recv := flagReceivers(file)
+	var calls []*ast.SelectorExpr
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
+				if _, ok := receiverName(sel.X, recv); ok {
+					calls = append(calls, sel)
+				}
+			}
 		}
-		fn := src[loc[4]:loc[5]]
+		return true
+	})
+	for _, sel := range calls {
+		recvName, _ := receiverName(sel.X, recv)
+		fn := sel.Sel.Name
 		if flagNonRegistering[fn] {
 			continue
 		}
-		rest := src[loc[4]:]
+		rest := src[fset.Position(sel.Sel.Pos()).Offset:]
 		m := flagPlain.FindStringSubmatch(rest)
 		if m == nil {
 			m = flagVar.FindStringSubmatch(rest)
 		}
 		if m == nil {
 			end := min(len(rest), 80)
-			errs = append(errs, fmt.Sprintf("cannot interpret flag registration %q; extend the regexps in deploy_doc_test.go", src[loc[2]:loc[3]]+"."+rest[:end]))
+			errs = append(errs, fmt.Sprintf("cannot interpret flag registration %q; extend the regexps in deploy_doc_test.go", recvName+"."+rest[:end]))
 			continue
 		}
 		name, def := m[1], m[2]
@@ -183,6 +260,13 @@ func main() {
 	}
 	if len(got2) != 2 || got2[0].name != "other" || got2[1].name != "n" {
 		t.Errorf("alias registrations not found: %v", got2)
+	}
+
+	// An alias and a registration on the same line, and other ways of
+	// obtaining a flag set, must not hide a registration.
+	oneLine := "package main\nfunc main() {\n\tfs := flag.NewFlagSet(\"x\", 0)\n\textra := fs; extra.Func(\"extra\", \"help\", nil)\n\tvar v = &flag.FlagSet{}; v.Var(nil, \"v\", \"x\")\n\tn := new(flag.FlagSet); n.Func(\"n\", \"x\", nil)\n}\ntype app struct{ set *flag.FlagSet }\nfunc (a app) reg() { a.set.Func(\"s\", \"x\", nil) }"
+	if _, errs := parseFlagDecls(oneLine); len(errs) != 4 {
+		t.Errorf("want 4 errors for same-line alias, literal, new and field receivers, got %v", errs)
 	}
 }
 
