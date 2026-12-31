@@ -80,6 +80,24 @@ func TestComputeRefusesAnUnrepresentableRT60(t *testing.T) {
 	}
 }
 
+// The volume and every area are representable, and the material does absorb, but
+// each area times α rounds to zero. That is the arithmetic failing, not a room
+// that absorbs nothing.
+func TestComputeDoesNotReportAnUnderflowedAbsorptionAsNone(t *testing.T) {
+	g, err := geom.New(geom.Room{Lx: 0.1, Ly: 0.1, Lz: 0.1}, nil)
+	if err != nil {
+		t.Fatalf("geom.New: %v", err)
+	}
+	_, err = stats.Compute(g, stats.Plan{}, uniformCatalog(t, "1e-323"))
+	var nce *stats.NotComputableError
+	if !errors.As(err, &nce) {
+		t.Fatalf("got %T (%v), want *stats.NotComputableError", err, err)
+	}
+	if want := "absorption area at 125 Hz"; nce.Quantity != want {
+		t.Errorf("quantity = %q (value %v), want %q", nce.Quantity, nce.Value, want)
+	}
+}
+
 // A room that absorbs nothing is still reported as that, not as uncomputable.
 func TestComputeStillReportsNoAbsorption(t *testing.T) {
 	_, err := stats.Compute(reference.Geometry(), stats.Plan{}, uniformCatalog(t, "0"))

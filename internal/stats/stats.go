@@ -179,6 +179,9 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 		SabineCoefficient: k,
 	}
 
+	// Whether any patch absorbs in each band, read from α itself: the sum cannot
+	// say, because a positive area times a positive α can round to zero.
+	var absorbs [len(res.AbsorptionArea)]bool
 	for _, patch := range breakdown {
 		m, ok := cat.Get(patch.MaterialID)
 		if !ok {
@@ -186,15 +189,17 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 		}
 		for _, b := range octave.Bands() {
 			res.AbsorptionArea[b] += patch.AreaM2 * m.Alpha[b]
+			absorbs[b] = absorbs[b] || m.Alpha[b] > 0
 		}
 	}
 
 	for _, b := range octave.Bands() {
 		a := res.AbsorptionArea[b]
 		// Zero absorption is a property of the materials only if there are
-		// patches to carry them. resolve discards surfaces within its area
-		// tolerance, so a minute enough room is left with none at all.
-		if a <= 0 && len(breakdown) > 0 {
+		// patches to carry them and none of those absorbs. resolve discards
+		// surfaces within its area tolerance, so a minute enough room is left
+		// with no patch at all.
+		if len(breakdown) > 0 && !absorbs[b] {
 			return Result{}, &NoAbsorptionError{Band: b}
 		}
 		if err := computable("absorption area at "+b.String()+" Hz", a); err != nil {
