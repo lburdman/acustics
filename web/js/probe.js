@@ -16,13 +16,17 @@ export function createFirstResonanceProbe(analyze) {
   let hz = null;
   let controller = null;   // of the latest request
 
-  /** Say which room is current. A change drops the value and the request. */
+  /**
+   * Say which room is current. A change drops the value and the request, and
+   * returns true: whatever on the page quoted the old value is now wrong.
+   */
   function retarget(room) {
-    if (roomKey(room) === key) return;
+    if (roomKey(room) === key) return false;
     if (controller) controller.abort();
     controller = null;
     key = roomKey(room);
     hz = null;
+    return true;
   }
 
   return {

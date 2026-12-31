@@ -95,6 +95,13 @@ test('retargeting to the same room keeps the value and the request', async () =>
   assert.equal(probe.valueFor(SMALL), 57.2);
 });
 
+test('retarget says whether the room changed', () => {
+  const { probe } = setup();
+  assert.equal(probe.retarget(SMALL), true);
+  assert.equal(probe.retarget({ ...SMALL }), false);
+  assert.equal(probe.retarget(BIG), true);
+});
+
 test('a failed probe is quiet and leaves no value', async () => {
   const { probe, calls, ask } = setup();
   const done = ask(SMALL);

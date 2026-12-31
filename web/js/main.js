@@ -263,13 +263,17 @@ function samePayload(a, b) {
 }
 
 function schedule() {
+  // Every change to the room comes through here. A resonance quoted for the old
+  // dimensions is withdrawn now, not when the new analysis answers.
+  if (firstResonance.retarget(state.room) && current && !(current.modes || []).length) {
+    writeNoModesReadout();
+  }
   window.clearTimeout(debounceHandle);
   debounceHandle = window.setTimeout(run, DEBOUNCE_MS);
 }
 
 async function run() {
   if (inFlight) inFlight.abort();
-  firstResonance.retarget(state.room);
   const controller = new AbortController();
   inFlight = controller;
 
@@ -533,10 +537,7 @@ function applyMode({ reframe = false } = {}) {
   });
 
   if (!mode) {
-    const firstResonanceHz = firstResonance.valueFor(state.room);
-    dom.readoutMode.textContent = firstResonanceHz
-      ? `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling to see this room's first resonance at ${fixed(firstResonanceHz, 2)} Hz.`
-      : `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling.`;
+    writeNoModesReadout();
     dom.readoutDamping.textContent = '';
     canvasLabel =
       `Room ${fixed(state.room.lx, 2)} by ${fixed(state.room.ly, 2)} by ${fixed(state.room.lz, 2)} metres, `
@@ -562,6 +563,14 @@ function applyMode({ reframe = false } = {}) {
   syncView();
 
   drawDecayRuler(mode, damping);
+}
+
+/** The readout when the current analysis has no mode under its ceiling. */
+function writeNoModesReadout() {
+  const firstResonanceHz = firstResonance.valueFor(state.room);
+  dom.readoutMode.textContent = firstResonanceHz
+    ? `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling to see this room's first resonance at ${fixed(firstResonanceHz, 2)} Hz.`
+    : `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling.`;
 }
 
 /**
