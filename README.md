@@ -62,17 +62,21 @@ Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 | Path | Contents |
 |---|---|
 | `cmd/acli` | CLI: reference-room RT60 (the vertical slice); `-modes` adds the modal census |
+| `cmd/figure` | draws the reference room's modal census as an SVG (`make figure`) |
 | `cmd/server` | HTTP entrypoint |
+| `cmd/server/webjs` | Node tests of the frontend's JavaScript, run by `go test` (skipped without `node`) |
 | `cmd/validate` | golden-check runner, writes `VALIDATION_REPORT.md` |
 | `internal/octave` | the fixed 6-band grid and its value vector |
 | `internal/geom` | room, surfaces, apertures, net areas |
 | `internal/material` | pinned absorption catalog (`v1` frozen, `v2` default) + JSON override loader |
 | `internal/stats` | Sabine and Eyring RT60 |
 | `internal/modal` | eigenmodes, classification, Schröder, overlaps, proportions |
+| `internal/damping` | how fast each mode decays and how wide it is, from the room's absorption and where it sits |
 | `internal/compare` | multi-scenario comparison |
 | `internal/engine` | `CalcEngine` seam ([ADR 0005](docs/adr/0005-calcengine-seam.md)) |
 | `internal/api` | HTTP handlers and DTOs |
 | `internal/golden` | tolerance harness, fixture loader, report renderer |
+| `internal/validation` | the PRD's golden checks in one place, obtained versus expected, behind `cmd/validate` |
 | `internal/oracle` | client for the external Python validation worker |
 | `internal/reference` | the PRD §8 room and its treatment scenarios |
 | `testdata/golden` | golden fixtures (JSON) |
@@ -98,7 +102,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0016 were added as the decisions were made, not
+   first line of code; 0007–0022 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.
@@ -179,11 +183,10 @@ careful about which is which:
   the worker reports `oracle: independent` even when the library is installed,
   rather than claiming a provenance it does not have.
 - **Sabine and Eyring** against `pyroomacoustics.Room.rt60_theory`, which
-  implements the same statistical model. This *is* a third-party 1:1 check. The
-  only expected difference is Sabine's constant — pyroomacoustics uses
-  `24·ln(10)/c`, the PRD fixes the rounded `0.161` — a uniform **+0.0707%**
-  that the check subtracts as a prediction and then asserts the residual is
-  float noise.
+  implements the same statistical model. This *is* a third-party 1:1 check. Both
+  sides use Sabine's constant at full precision, `24·ln(10)/c`
+  ([ADR 0015](docs/adr/0015-sabine-constant-at-full-precision.md)), so the
+  expected bias is zero and the check asserts that only float noise remains.
 
 The image-source RT60 is still never compared against the statistical one: those
 are different physical models and a tolerance across that gap would measure

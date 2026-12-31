@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -13,6 +14,8 @@ import (
 const (
 	readmePath = "../../README.md"
 	reportPath = "../../VALIDATION_REPORT.md"
+	repoPath   = "../.."
+	adrPath    = "../../docs/adr"
 )
 
 // gatingCounts matches "78 gating checks, 78 passing, 0 failing", tolerating
@@ -93,6 +96,124 @@ func TestCountGatingChecks(t *testing.T) {
 		if total != c.total || pass != c.pass || fail != c.fail {
 			t.Errorf("%s: got %d/%d/%d, want %d/%d/%d", c.name, total, pass, fail, c.total, c.pass, c.fail)
 		}
+	}
+}
+
+// layoutRow captures the path in the first cell of a Layout table row.
+var layoutRow = regexp.MustCompile("(?m)^\\|\\s*`([^`]+)`\\s*\\|")
+
+// adrRange matches a range of ADR numbers such as "0007–0016".
+var adrRange = regexp.MustCompile(`\b\d{4}\s*[-–—]\s*(\d{4})\b`)
+
+// layoutPaths returns the paths that have a row in the "## Layout" section.
+func layoutPaths(readme string) (map[string]bool, error) {
+	_, section, found := strings.Cut(readme, "\n## Layout\n")
+	if !found {
+		return nil, errors.New(`no "## Layout" section found`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	paths := map[string]bool{}
+	for _, m := range layoutRow.FindAllStringSubmatch(section, -1) {
+		paths[strings.TrimSuffix(m[1], "/")] = true
+	}
+	return paths, nil
+}
+
+// adrRangeEnd returns the highest number that any stated ADR range ends at.
+func adrRangeEnd(text string) (int, error) {
+	end := 0
+	for _, m := range adrRange.FindAllStringSubmatch(text, -1) {
+		n, _ := strconv.Atoi(m[1])
+		end = max(end, n)
+	}
+	if end == 0 {
+		return 0, errors.New(`no ADR range such as "0001–0006" found; has its wording changed?`)
+	}
+	return end, nil
+}
+
+func TestLayoutPaths(t *testing.T) {
+	text := "| `cmd/before` | x |\n\n## Layout\n\n| Path | Contents |\n|---|---|\n" +
+		"| `cmd/a` | mentions `cmd/b` |\n| `internal/c/` | x |\n\n## Next\n\n| `cmd/after` | x |\n"
+	got, err := layoutPaths(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got["cmd/a"] || !got["internal/c"] {
+		t.Errorf("got %v, want cmd/a and internal/c only", got)
+	}
+	if _, err := layoutPaths("no table here"); err == nil {
+		t.Error("a README without a Layout section was accepted")
+	}
+}
+
+func TestADRRangeEnd(t *testing.T) {
+	cases := []struct {
+		name, text string
+		want       int
+		wantErr    bool
+	}{
+		{"highest of several", "ADRs 0001–0006 came first; 0007–0022 followed", 22, false},
+		{"hyphen across a line break", "ADRs 0007-\n0016", 16, false},
+		{"a link is not a range", "[0002](docs/adr/0002-two-regime-architecture.md)", 0, true},
+		{"no range", "nothing here", 0, true},
+	}
+	for _, c := range cases {
+		got, err := adrRangeEnd(c.text)
+		if (err != nil) != c.wantErr || got != c.want {
+			t.Errorf("%s: got %d, err %v; want %d, wantErr %v", c.name, got, err, c.want, c.wantErr)
+		}
+	}
+}
+
+// Every directory under cmd/ and internal/ must have a row in the README's
+// Layout table.
+func TestReadmeLayoutListsEveryPackageDirectory(t *testing.T) {
+	listed, err := layoutPaths(readFile(t, readmePath))
+	if err != nil {
+		t.Fatalf("README.md: %v", err)
+	}
+
+	repo := os.DirFS(repoPath)
+	for _, root := range []string{"cmd", "internal"} {
+		err := fs.WalkDir(repo, root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && path != root && !listed[path] {
+				t.Errorf("README.md: the Layout table has no row for `%s`", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walking %s: %v", root, err)
+		}
+	}
+}
+
+// The ADR range the README states must end at the newest ADR.
+func TestReadmeADRRangeIsCurrent(t *testing.T) {
+	entries, err := os.ReadDir(adrPath)
+	if err != nil {
+		t.Fatalf("reading %s: %v", adrPath, err)
+	}
+	highest := 0
+	for _, e := range entries {
+		prefix, _, _ := strings.Cut(e.Name(), "-")
+		if n, err := strconv.Atoi(prefix); err == nil {
+			highest = max(highest, n)
+		}
+	}
+	if highest == 0 {
+		t.Fatalf("no numbered ADRs found in %s", adrPath)
+	}
+
+	end, err := adrRangeEnd(readFile(t, readmePath))
+	if err != nil {
+		t.Fatalf("README.md: %v", err)
+	}
+	if end != highest {
+		t.Errorf("README.md's ADR range ends at %04d; the highest ADR in docs/adr/ is %04d", end, highest)
 	}
 }
 

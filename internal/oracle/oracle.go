@@ -221,8 +221,9 @@ type StatisticalResult struct {
 	Comparability string `json:"comparability"`
 
 	// SabineConstant is the worker's 24*ln(10)/c. ExpectedBiasPct is the
-	// resulting uniform offset against the PRD's rounded 0.161 — a predicted,
-	// explained difference rather than tolerance slack.
+	// uniform offset the worker predicts between pyroomacoustics and the Go
+	// core: zero, because both use that constant at full precision (ADR 0015),
+	// so only float noise remains.
 	SabineConstant  float64 `json:"sabineConstant"`
 	ExpectedBiasPct float64 `json:"expectedBiasPct"`
 	Note            string  `json:"note"`
