@@ -15,7 +15,8 @@ import {
 function assertSlotValid(state, wall, slot, context = '') {
   const span = wallWidth(state.room, wall);
   const where = `${context} offsetM=${slot.offsetM} width=${slot.widthM} span=${span}`;
-  assert.ok(slot.offsetM >= 0 && slot.offsetM <= span - slot.widthM + EPS, `${where}: off the wall`);
+  // No tolerance on the bounds: EPS is slack for touching a neighbour only.
+  assert.ok(slot.offsetM >= 0 && slot.offsetM <= span - slot.widthM, `${where}: off the wall`);
   for (const other of state.objects.filter((o) => o.onWall === wall)) {
     assert.ok(!rectsOverlap(objectRect(slot), objectRect(other)),
       `${where}: overlaps [${other.offsetM}, ${other.offsetM + other.widthM}]`);
@@ -83,6 +84,18 @@ describe('apertureSlot', () => {
     assert.notEqual(slot, null, 'no slot offered');
     assertSlotValid(state, 'WALL_A', slot);
     assertClose(slot.offsetM, 2.998 - 0.82);
+  });
+
+  test('rounding to the centimetre never passes the far edge, even by a hair', () => {
+    // The wall ends just short of 2.18 + 0.82: by half a nanometre, and by the
+    // float noise in 3 − 0.82, which is 2.1799999999999997.
+    for (const span of [2.9999999995, 3]) {
+      const state = takenFromLeft(span, 2.175);
+      const slot = apertureSlot(state, 'door', 'WALL_A');
+      assert.notEqual(slot, null, 'no slot offered');
+      assertSlotValid(state, 'WALL_A', slot);
+      assertClose(slot.offsetM, span - 0.82);
+    }
   });
 
   test('every offered slot is clear, and every gap that fits is offered', () => {

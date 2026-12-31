@@ -934,22 +934,23 @@ export function rehostAbsorber(state, o, surface) {
 // Centred is preferred, then from the left, and last flush with the far edge,
 // which no grid step is guaranteed to land on. The answer is given to the
 // centimetre where that position is itself free, and exactly where rounding
-// would push it into a neighbour or off the wall.
+// would push it into a neighbour. It never exceeds span − widthM, not even by
+// the EPS that touching a neighbour is allowed. The caller has already refused
+// an opening wider than the wall.
 function freeOffset(state, wall, widthM, heightM, sillM, span) {
   const others = apertures(state).filter((a) => a.onWall === wall);
   const max = span - widthM;
-  const fits = (offsetM) => offsetM >= 0 && offsetM <= max + EPS
-    && !others.some((o) => rectsOverlap(
-      objectRect({ offsetM, sillM, widthM, heightM }), objectRect(o)));
+  const clear = (offsetM) => !others.some((o) => rectsOverlap(
+    objectRect({ offsetM, sillM, widthM, heightM }), objectRect(o)));
 
-  const candidates = [Math.max(0, max / 2)];
-  for (let x = 0; x <= max + EPS; x += 0.01) candidates.push(x);
+  const candidates = [max / 2];
+  for (let x = 0; x < max; x += 0.01) candidates.push(x);
   candidates.push(max);
 
   for (const offsetM of candidates) {
-    if (!fits(offsetM)) continue;
-    const rounded = Math.round(offsetM * 100) / 100;
-    return fits(rounded) ? rounded : offsetM;
+    if (!clear(offsetM)) continue;
+    const rounded = Math.min(Math.round(offsetM * 100) / 100, max);
+    return clear(rounded) ? rounded : offsetM;
   }
   return null;
 }
