@@ -82,6 +82,19 @@ class WorkerError(Exception):
 # --- validation helpers ----------------------------------------------------
 
 
+def to_float(v: int | float) -> float:
+    """float(v), mapping an integer too large to convert to a signed infinity.
+
+    JSON integers are unbounded and float() raises OverflowError on the huge
+    ones. As an infinity they fail the caller's own finiteness check, with that
+    field's error code and without the number being formatted into the message.
+    """
+    try:
+        return float(v)
+    except OverflowError:
+        return math.inf if v > 0 else -math.inf
+
+
 def require_room(req: dict[str, Any]) -> tuple[float, float, float]:
     room = req.get("room")
     if not isinstance(room, dict):
@@ -91,7 +104,7 @@ def require_room(req: dict[str, Any]) -> tuple[float, float, float]:
         v = room.get(axis)
         if not isinstance(v, (int, float)) or isinstance(v, bool):
             raise WorkerError("INVALID_ROOM", f"room.{axis} must be a number")
-        v = float(v)
+        v = to_float(v)
         if not math.isfinite(v) or v <= 0:
             raise WorkerError("INVALID_ROOM", f"room.{axis} = {v} must be positive and finite")
         dims.append(v)
@@ -104,7 +117,7 @@ def require_positive(req: dict[str, Any], key: str, default: float | None = None
         raise WorkerError("INVALID_PARAM", f"'{key}' is required")
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         raise WorkerError("INVALID_PARAM", f"'{key}' must be a number")
-    v = float(v)
+    v = to_float(v)
     if not math.isfinite(v) or v <= 0:
         raise WorkerError("INVALID_PARAM", f"'{key}' = {v} must be positive and finite")
     return v
@@ -197,7 +210,7 @@ def require_absorption(req: dict[str, Any]) -> list[float]:
     for i, a in enumerate(alpha):
         if not isinstance(a, (int, float)) or isinstance(a, bool):
             raise WorkerError("INVALID_PARAM", f"meanAbsorption[{i}] must be a number")
-        a = float(a)
+        a = to_float(a)
         if not math.isfinite(a) or a <= 0 or a >= 1:
             raise WorkerError(
                 "INVALID_PARAM",
@@ -424,7 +437,8 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
     }
 
     try:
-        if op in SPECIFIED_NOT_IMPLEMENTED:
+        # A JSON array or object is unhashable: test the type before any lookup.
+        if isinstance(op, str) and op in SPECIFIED_NOT_IMPLEMENTED:
             raise WorkerError(
                 "UNSUPPORTED_OP",
                 f"operation {op!r} is specified in CONTRACT.md but not implemented by this worker",

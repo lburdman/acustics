@@ -92,6 +92,16 @@ class TestEnvelope(unittest.TestCase):
         got = call({"op": "teleport", "room": ROOM})
         self.assertEqual(got["error"]["code"], "UNSUPPORTED_OP")
 
+    # Arrays and objects are unhashable, so they must not reach a set or dict
+    # lookup: that would turn a client mistake into an INTERNAL error.
+    def test_non_string_op_is_unsupported_not_internal(self):
+        for op in ([], ["analyze"], {}, {"name": "analyze"}, 42, True, None):
+            with self.subTest(op=op):
+                got = call({"op": op, "room": ROOM})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "UNSUPPORTED_OP")
+                self.assertIsNone(got["worker"]["oracle"])
+
     def test_specified_but_unimplemented_ops_say_so(self):
         for op in ("analyze", "compare", "modeField"):
             got = call({"op": op, "room": ROOM})
@@ -119,6 +129,28 @@ class TestValidation(unittest.TestCase):
     def test_non_positive_fmax_is_rejected(self):
         got = call({"op": "validate.modal", "room": ROOM, "fMaxHz": -5})
         self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+
+    # JSON integers are unbounded, floats are not: one too large to convert is a
+    # bad value from the client, not a fault in the worker.
+    def test_integer_too_large_for_a_float_is_an_invalid_room(self):
+        for axis in ("lx", "ly", "lz"):
+            for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+                with self.subTest(axis=axis, sign=name):
+                    got = call({"op": "validate.modal", "room": {**ROOM, axis: bad}})
+                    self.assertNotIn("result", got)
+                    self.assertEqual(got["error"]["code"], "INVALID_ROOM")
+                    self.assertIn(f"room.{axis}", got["error"]["message"])
+                    self.assertLess(len(got["error"]["message"]), 200)
+
+    def test_integer_too_large_for_a_float_is_an_invalid_param(self):
+        for key in ("fMaxHz", "speedOfSoundMps"):
+            for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+                with self.subTest(key=key, sign=name):
+                    got = call({"op": "validate.modal", "room": ROOM, key: bad})
+                    self.assertNotIn("result", got)
+                    self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                    self.assertIn(key, got["error"]["message"])
+                    self.assertLess(len(got["error"]["message"]), 200)
 
     def test_booleans_are_not_accepted_as_numbers(self):
         # bool is a subclass of int in Python; a room of True metres must not
@@ -269,6 +301,17 @@ class TestStatisticalOracle(unittest.TestCase):
         for bad in ([0.0] * 6, [1.0] * 6, [0.1, 0.1, 0.1], [-0.1] * 6, ["x"] * 6):
             got = call({"op": "validate.statistical", "room": ROOM, "meanAbsorption": bad})
             self.assertEqual(got["error"]["code"], "INVALID_PARAM", bad)
+
+    def test_integer_too_large_for_a_float_is_rejected_by_index(self):
+        for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+            with self.subTest(sign=name):
+                alpha = [0.1] * 6
+                alpha[3] = bad
+                got = call({"op": "validate.statistical", "room": ROOM, "meanAbsorption": alpha})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                self.assertIn("meanAbsorption[3]", got["error"]["message"])
+                self.assertLess(len(got["error"]["message"]), 200)
 
 
 class TestRT60Reference(unittest.TestCase):
