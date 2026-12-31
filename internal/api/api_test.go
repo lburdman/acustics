@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -350,6 +351,21 @@ func TestAnalyzeRejectsOverlappingApertures(t *testing.T) {
 	}`), http.StatusBadRequest, "APERTURE_OVERLAP")
 }
 
+// Openings that share an edge are not overlapping, even where the shared edge is
+// a float64 sum: the first window ends at 0.1+0.2 and the second starts at 0.3.
+func TestAnalyzeAcceptsTouchingApertures(t *testing.T) {
+	rec := post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "WINDOW", "widthM": 0.2, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 0.1, "sillM": 0.5},
+	    {"kind": "WINDOW", "widthM": 0.2, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 0.3, "sillM": 0.5}
+	  ]
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200. body: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAnalyzeRejectsANegativeApertureOffset(t *testing.T) {
 	assertError(t, post(t, "/api/analyze", `{
 	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
@@ -409,6 +425,56 @@ func TestOversizedBodyIsRejected(t *testing.T) {
 	rec := post(t, "/api/analyze", huge+`]}`)
 	if rec.Code != http.StatusBadRequest && rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 400 or 413 for an oversized body", rec.Code)
+	}
+}
+
+// The limit can also be crossed after a complete, valid object, which the
+// decoder only discovers when it looks for trailing data. That is still a body
+// over MaxBodyBytes, so it is a 413 and not a complaint about the JSON.
+func TestBodyOverTheLimitAfterAValidObjectIs413(t *testing.T) {
+	padding := strings.Repeat(" ", api.MaxBodyBytes)
+	endpoints := []struct{ path, body string }{
+		{"/api/analyze", `{"room": {"lx": 3, "ly": 3, "lz": 3}}`},
+		{"/api/compare", `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [{"name": "untreated"}]}`},
+	}
+	for _, e := range endpoints {
+		for _, c := range []struct{ name, tail string }{
+			{"trailing whitespace", padding},
+			{"oversized second value", `"` + padding + `"`},
+		} {
+			t.Run(e.path+" "+c.name, func(t *testing.T) {
+				assertError(t, post(t, e.path, e.body+c.tail),
+					http.StatusRequestEntityTooLarge, "MALFORMED_JSON")
+			})
+		}
+	}
+}
+
+// Padding up to exactly MaxBodyBytes is within the limit.
+func TestBodyExactlyAtTheLimitIsAccepted(t *testing.T) {
+	body := `{"room": {"lx": 3, "ly": 3, "lz": 3}}`
+	body += strings.Repeat(" ", api.MaxBodyBytes-len(body))
+	if rec := post(t, "/api/analyze", body); rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Trailing data that fits within the limit is a malformed body, not a large one.
+func TestTrailingDataWithinTheLimitIsRejected(t *testing.T) {
+	endpoints := []struct{ path, body string }{
+		{"/api/analyze", `{"room": {"lx": 3, "ly": 3, "lz": 3}}`},
+		{"/api/compare", `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [{"name": "untreated"}]}`},
+	}
+	for _, e := range endpoints {
+		for _, c := range []struct{ name, tail string }{
+			{"second value", ` {}`},
+			{"garbage", ` nonsense`},
+		} {
+			t.Run(e.path+" "+c.name, func(t *testing.T) {
+				assertError(t, post(t, e.path, e.body+c.tail),
+					http.StatusBadRequest, "MALFORMED_JSON")
+			})
+		}
 	}
 }
 
@@ -555,6 +621,46 @@ func TestCompareRequiresAtLeastOneScenario(t *testing.T) {
 		http.StatusBadRequest, "NO_SCENARIOS")
 }
 
+// compareBodyOf is a comparison of n empty scenarios, the smallest each can be.
+func compareBodyOf(n int) string {
+	return `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [` +
+		strings.TrimSuffix(strings.Repeat("{},", n), ",") + `]}`
+}
+
+// uncallableEngine fails the test if a comparison reaches the engine.
+type uncallableEngine struct {
+	engine.CalcEngine
+	t *testing.T
+}
+
+func (e uncallableEngine) Compare(context.Context, engine.CompareRequest) (engine.CompareResponse, error) {
+	e.t.Error("the engine was called for a request that should be refused at the edge")
+	return engine.CompareResponse{}, nil
+}
+
+func TestCompareRefusesTooManyScenariosBeforeCallingTheEngine(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/compare",
+		strings.NewReader(compareBodyOf(1001)))
+	rec := httptest.NewRecorder()
+	api.NewServer(uncallableEngine{t: t}).ServeHTTP(rec, req)
+
+	assertError(t, rec, http.StatusBadRequest, "TOO_MANY_SCENARIOS")
+	got := decode[api.ErrorBody](t, rec)
+	if got.Detail["count"] != float64(1001) || got.Detail["limit"] != float64(1000) {
+		t.Errorf("detail = %v, want count 1001 and limit 1000", got.Detail)
+	}
+}
+
+func TestCompareAcceptsExactlyMaxScenarios(t *testing.T) {
+	rec := post(t, "/api/compare", compareBodyOf(1000))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %.300s", rec.Code, rec.Body.String())
+	}
+	if rows := len(decode[api.CompareResponse](t, rec).Rows); rows != 1000 {
+		t.Errorf("got %d rows, want 1000", rows)
+	}
+}
+
 func TestCompareReportsTheFailingScenario(t *testing.T) {
 	rec := post(t, "/api/compare", `{
 	  "room": {"lx": 3, "ly": 3, "lz": 3},
@@ -598,6 +704,30 @@ func TestModeFieldDefaultsToTheReferenceRoomHalfHeightAnd64Grid(t *testing.T) {
 	}
 }
 
+// An empty parameter takes its default, so `plane=` must cut at Lz/2 exactly as
+// an absent plane does, while an explicit 0 is still the floor.
+func TestModeFieldPlaneEmptyIsTheDefaultAndZeroIsTheFloor(t *testing.T) {
+	for _, c := range []struct {
+		name, query string
+		want        float64
+	}{
+		{"empty value", "plane=", 2.63 / 2},
+		{"no equals sign", "plane", 2.63 / 2},
+		{"explicit zero", "plane=0", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := get(t, "/api/mode-field?lx=3.0&ly=2.7&lz=2.63&nx=1&"+c.query)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+			}
+			got := decode[api.ModeFieldResponse](t, rec)
+			if math.Abs(got.PlaneZM-c.want) > 1e-12 {
+				t.Errorf("planeZM = %v, want %v", got.PlaneZM, c.want)
+			}
+		})
+	}
+}
+
 // The default plane is a node for odd nz. The API must say so rather than
 // return a blank grid that reads as a bug (ADR 0012).
 func TestModeFieldFlagsANodalPlane(t *testing.T) {
@@ -622,10 +752,25 @@ func TestModeFieldRejectsBadQueries(t *testing.T) {
 		{"grid too large", "lx=3&ly=3&lz=3&nx=1&gridW=100000", "INVALID_GRID", http.StatusBadRequest},
 		{"grid too small", "lx=3&ly=3&lz=3&nx=1&gridW=1", "INVALID_GRID", http.StatusBadRequest},
 		{"non-numeric", "lx=abc&ly=3&lz=3&nx=1", "INVALID_QUERY", http.StatusBadRequest},
+		{"non-numeric plane", "lx=3&ly=3&lz=3&nx=1&plane=abc", "INVALID_QUERY", http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			assertError(t, get(t, "/api/mode-field?"+c.query), c.status, c.code)
+		})
+	}
+}
+
+// Valid dimensions extreme enough to overflow float64 used to answer 200 with an
+// empty body, because the response could not be encoded after the status line
+// had been sent.
+func TestModeFieldRejectsAResultThatIsNotFinite(t *testing.T) {
+	for _, c := range []struct{ name, query string }{
+		{"infinite frequency", "lx=1e-300&nx=1"},
+		{"NaN samples", "lx=1e308&nx=1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assertError(t, get(t, "/api/mode-field?"+c.query), http.StatusBadRequest, "INVALID_MODE")
 		})
 	}
 }

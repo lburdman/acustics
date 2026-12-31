@@ -32,23 +32,54 @@ const MaxBodyBytes = 1 << 20
 // bounds the work.
 const MaxFMaxHz = 20000.0
 
+// MaxScenarios is the most scenarios one comparison may hold. It is far beyond
+// any table a person reads, so rejecting a longer list here costs one integer
+// comparison.
+//
+// [MaxBodyBytes] does not bound this by itself. A scenario can be `{}`, so a
+// body under that limit holds hundreds of thousands of them, and each one costs
+// a computation and a response row of per-band figures and a breakdown.
+const MaxScenarios = 1000
+
 // Server routes HTTP requests to a [engine.CalcEngine].
 type Server struct {
 	engine engine.CalcEngine
 	mux    *http.ServeMux
 }
 
+// route pairs a method-qualified pattern with the handler that serves it.
+type route struct {
+	pattern string
+	handler func(*Server) http.HandlerFunc
+}
+
+// routeTable is the single list of routes. NewServer registers from it and
+// [Routes] reports it, so the two cannot diverge. Method-qualified patterns give
+// a 405 rather than a 404 for the wrong verb.
+var routeTable = []route{
+	{"POST /api/analyze", func(s *Server) http.HandlerFunc { return s.handleAnalyze }},
+	{"POST /api/compare", func(s *Server) http.HandlerFunc { return s.handleCompare }},
+	{"GET /api/materials", func(s *Server) http.HandlerFunc { return s.handleMaterials }},
+	{"GET /api/mode-field", func(s *Server) http.HandlerFunc { return s.handleModeField }},
+	{"GET /healthz", func(s *Server) http.HandlerFunc { return s.handleHealth }},
+}
+
+// Routes returns the method-qualified pattern of every route the server
+// registers, such as "POST /api/analyze".
+func Routes() []string {
+	out := make([]string, 0, len(routeTable))
+	for _, r := range routeTable {
+		out = append(out, r.pattern)
+	}
+	return out
+}
+
 // NewServer wires the routes onto calc.
 func NewServer(calc engine.CalcEngine) *Server {
 	s := &Server{engine: calc, mux: http.NewServeMux()}
-
-	// Method-qualified patterns give a 405 rather than a 404 for the wrong verb.
-	s.mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
-	s.mux.HandleFunc("POST /api/compare", s.handleCompare)
-	s.mux.HandleFunc("GET /api/materials", s.handleMaterials)
-	s.mux.HandleFunc("GET /api/mode-field", s.handleModeField)
-	s.mux.HandleFunc("GET /healthz", s.handleHealth)
-
+	for _, r := range routeTable {
+		s.mux.HandleFunc(r.pattern, r.handler(s))
+	}
 	return s
 }
 
@@ -119,6 +150,12 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 	if len(req.Scenarios) == 0 {
 		writeError(w, badRequest(CodeNoScenarios,
 			"at least one scenario is required; comparing nothing has no meaning", nil))
+		return
+	}
+	if n := len(req.Scenarios); n > MaxScenarios {
+		writeError(w, badRequest(CodeTooManyScenarios,
+			fmt.Sprintf("a comparison may hold at most %d scenarios, got %d", MaxScenarios, n),
+			map[string]any{"count": n, "limit": MaxScenarios}))
 		return
 	}
 
@@ -208,8 +245,9 @@ func (s *Server) handleModeField(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	// "plane" is the PRD's name for the cut height; absent means Lz/2.
-	if q.Has("plane") {
+	// "plane" is the PRD's name for the cut height; absent or empty means Lz/2.
+	// An explicit 0 is a real height, so the default cannot be a zero value.
+	if q.Get("plane") != "" {
 		z, err := queryFloat(q, "plane", 0)
 		if err != nil {
 			writeError(w, err)
@@ -313,21 +351,34 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return &apiError{
-				Status: http.StatusRequestEntityTooLarge, Code: CodeMalformedJSON,
-				Msg: fmt.Sprintf("request body exceeds the %d byte limit", MaxBodyBytes),
-			}
+		if tooLarge := bodyTooLarge(err); tooLarge != nil {
+			return tooLarge
 		}
 		return badRequest(CodeMalformedJSON, "request body is not valid JSON for this endpoint: "+err.Error(), nil)
 	}
 	// A second value in the stream means the client sent something other than
-	// one JSON document.
+	// one JSON document. Looking for it reads the rest of the body, so this is
+	// also where the limit can be crossed after a valid first value.
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		if tooLarge := bodyTooLarge(err); tooLarge != nil {
+			return tooLarge
+		}
 		return badRequest(CodeMalformedJSON, "request body must contain exactly one JSON object", nil)
 	}
 	return nil
+}
+
+// bodyTooLarge returns the 413 for a read that ran into MaxBodyBytes, and nil
+// for any other error, including a nil one.
+func bodyTooLarge(err error) error {
+	var maxErr *http.MaxBytesError
+	if !errors.As(err, &maxErr) {
+		return nil
+	}
+	return &apiError{
+		Status: http.StatusRequestEntityTooLarge, Code: CodeMalformedJSON,
+		Msg: fmt.Sprintf("request body exceeds the %d byte limit", MaxBodyBytes),
+	}
 }
 
 func queryFloat(q map[string][]string, name string, def float64) (float64, error) {

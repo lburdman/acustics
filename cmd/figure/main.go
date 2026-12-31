@@ -26,6 +26,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -40,14 +41,28 @@ import (
 )
 
 func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is main with its environment passed in, so tests can drive the command
+// without a subprocess. It returns the process exit code: 0 on success, 1 on an
+// engine, render or write failure, 2 on a flag error.
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("figure", flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	var (
-		out  = flag.String("out", "docs/modal-distribution.svg", "file to write the SVG to; \"-\" writes to stdout")
-		lx   = flag.Float64("lx", 0, "room length in m (default: the reference room's 3.0)")
-		ly   = flag.Float64("ly", 0, "room width in m (default: the reference room's 2.7)")
-		lz   = flag.Float64("lz", 0, "room height in m (default: the reference room's 2.63)")
-		fMax = flag.Float64("fmax", modal.DefaultFMaxHz, "enumeration ceiling in Hz")
+		out  = fs.String("out", "docs/modal-distribution.svg", "file to write the SVG to; \"-\" writes to stdout")
+		lx   = fs.Float64("lx", 0, "room length in m (default: the reference room's 3.0)")
+		ly   = fs.Float64("ly", 0, "room width in m (default: the reference room's 2.7)")
+		lz   = fs.Float64("lz", 0, "room height in m (default: the reference room's 2.63)")
+		fMax = fs.Float64("fmax", modal.DefaultFMaxHz, "enumeration ceiling in Hz")
 	)
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	room := reference.Room()
 	if *lx > 0 || *ly > 0 || *lz > 0 {
@@ -56,30 +71,31 @@ func main() {
 
 	analysis, err := modal.Analyze(room, modal.Options{FMaxHz: *fMax})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "figure: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "figure: %v\n", err)
+		return 1
 	}
 
 	svg, err := render(room, *fMax, analysis)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "figure: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "figure: %v\n", err)
+		return 1
 	}
 
 	if *out == "-" {
-		if _, err := io.WriteString(os.Stdout, svg); err != nil {
-			fmt.Fprintf(os.Stderr, "figure: %v\n", err)
-			os.Exit(1)
+		if _, err := io.WriteString(stdout, svg); err != nil {
+			fmt.Fprintf(stderr, "figure: %v\n", err)
+			return 1
 		}
-		return
+		return 0
 	}
 	if err := os.WriteFile(*out, []byte(svg), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "figure: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "figure: %v\n", err)
+		return 1
 	}
 	c := analysis.Counts
-	fmt.Printf("wrote %s — %d modes below %.0f Hz (%d axial, %d tangential, %d oblique)\n",
+	fmt.Fprintf(stdout, "wrote %s — %d modes below %.0f Hz (%d axial, %d tangential, %d oblique)\n",
 		*out, c.Total, *fMax, c.Axial, c.Tangential, c.Oblique)
+	return 0
 }
 
 /*

@@ -7,7 +7,8 @@ the room impose on it**.
 It computes reverberation time (RT60) per octave band by both Sabine and
 Eyring-Norris, enumerates and classifies the room's eigenmodes, locates the
 Schröder frequency that separates the two regimes, flags problematic modal
-overlaps, and exposes all of it over a small HTTP API.
+overlaps, and exposes all of it over a small HTTP API
+(reference: [docs/API.md](docs/API.md)).
 
 Every number it reports is checked against a golden value with a stated
 tolerance. `make validate` prints that ledger.
@@ -30,11 +31,16 @@ See [ADR 0002](docs/adr/0002-two-regime-architecture.md).
 
 ```sh
 make rt        # print the reference room's RT60 per octave band
+go run ./cmd/acli -modes   # ...plus the modal census (-fmax sets the ceiling)
+go run ./cmd/acli -all -modes -json   # the same report as one JSON document
 make test      # full test suite
 make validate  # run every PRD golden check -> VALIDATION_REPORT.md
 make serve     # HTTP API on :8080
 make ci        # lint + build + test + validate, exactly what CI runs
 ```
+
+To build, run and smoke-test the server and its frontend, see
+[docs/DEPLOY.md](docs/DEPLOY.md).
 
 Go 1.24+ is the only requirement. The core has **no third-party dependencies**
 and makes no network calls; the material catalog is embedded in the binary.
@@ -55,18 +61,22 @@ Eyring  2.48   3.09   2.51   2.79   3.06   2.30     2.785 s
 
 | Path | Contents |
 |---|---|
-| `cmd/acli` | CLI: reference-room RT60 (the vertical slice) |
+| `cmd/acli` | CLI: reference-room RT60 (the vertical slice); `-modes` adds the modal census |
+| `cmd/figure` | draws the reference room's modal census as an SVG (`make figure`) |
 | `cmd/server` | HTTP entrypoint |
+| `cmd/server/webjs` | Node tests of the frontend's JavaScript, run by `go test` (skipped without `node`) |
 | `cmd/validate` | golden-check runner, writes `VALIDATION_REPORT.md` |
 | `internal/octave` | the fixed 6-band grid and its value vector |
 | `internal/geom` | room, surfaces, apertures, net areas |
 | `internal/material` | pinned absorption catalog (`v1` frozen, `v2` default) + JSON override loader |
 | `internal/stats` | Sabine and Eyring RT60 |
 | `internal/modal` | eigenmodes, classification, Schröder, overlaps, proportions |
+| `internal/damping` | how fast each mode decays and how wide it is, from the room's absorption and where it sits |
 | `internal/compare` | multi-scenario comparison |
 | `internal/engine` | `CalcEngine` seam ([ADR 0005](docs/adr/0005-calcengine-seam.md)) |
 | `internal/api` | HTTP handlers and DTOs |
 | `internal/golden` | tolerance harness, fixture loader, report renderer |
+| `internal/validation` | the PRD's golden checks in one place, obtained versus expected, behind `cmd/validate` |
 | `internal/oracle` | client for the external Python validation worker |
 | `internal/reference` | the PRD §8 room and its treatment scenarios |
 | `testdata/golden` | golden fixtures (JSON) |
@@ -92,7 +102,7 @@ Read these three documents in order; they answer different questions.
 
 3. **[`docs/adr/`](docs/adr/)** — *why the design is shaped this way.* Numbered,
    immutable, MADR format. ADRs 0001–0006 capture the decisions taken before the
-   first line of code; 0007–0016 were added as the decisions were made, not
+   first line of code; 0007–0022 were added as the decisions were made, not
    reconstructed afterwards. If you read only one, read
    [0002](docs/adr/0002-two-regime-architecture.md) — it explains why there are
    two answers to every question here.
@@ -134,17 +144,17 @@ Two commands answer two different questions, and the difference matters:
   physics. Green.
 - **`make validate`** — *does the implementation match every number the PRD
   states?* Regenerates `VALIDATION_REPORT.md` with obtained versus expected.
-  Currently reports one failure, on purpose.
+  Currently reports no failing gating checks.
 
 Coverage, `make cover`:
 
 | package | | package | |
 |---|---|---|---|
-| `internal/octave` | 96.6% | `internal/material` | 82.1% |
-| `internal/modal` | 93.1% | `internal/stats` | 81.1% |
-| `cmd/acli` | 88.7% | `internal/golden` | 80.6% |
-| `internal/oracle` | 84.3% | `internal/engine` | 80.4% |
-| `internal/api` | 82.8% | `internal/geom` | 78.1% |
+| `internal/octave` | 96.6% | `internal/api` | 84.8% |
+| `internal/modal` | 92.6% | `internal/engine` | 84.3% |
+| `cmd/acli` | 90.2% | `internal/oracle` | 83.6% |
+| `internal/material` | 87.8% | `internal/geom` | 80.9% |
+| `internal/stats` | 85.9% | `internal/golden` | 80.6% |
 
 A failing golden is reported as a failure and never resolved by widening its
 tolerance or deleting the test. Where the PRD and the arithmetic disagree, both
@@ -173,11 +183,10 @@ careful about which is which:
   the worker reports `oracle: independent` even when the library is installed,
   rather than claiming a provenance it does not have.
 - **Sabine and Eyring** against `pyroomacoustics.Room.rt60_theory`, which
-  implements the same statistical model. This *is* a third-party 1:1 check. The
-  only expected difference is Sabine's constant — pyroomacoustics uses
-  `24·ln(10)/c`, the PRD fixes the rounded `0.161` — a uniform **+0.0707%**
-  that the check subtracts as a prediction and then asserts the residual is
-  float noise.
+  implements the same statistical model. This *is* a third-party 1:1 check. Both
+  sides use Sabine's constant at full precision, `24·ln(10)/c`
+  ([ADR 0015](docs/adr/0015-sabine-constant-at-full-precision.md)), so the
+  expected bias is zero and the check asserts that only float noise remains.
 
 The image-source RT60 is still never compared against the statistical one: those
 are different physical models and a tolerance across that gap would measure

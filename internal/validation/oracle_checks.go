@@ -117,9 +117,10 @@ func checkB6(r *golden.Report) {
 			"pyroomacoustics' rt60_theory instead, which evaluates the same statistical model.")
 }
 
-// expectedSabineBiasPct is the uniform offset between pyroomacoustics and this
-// core, arising solely from Sabine's constant: pyroomacoustics uses
-// 24·ln(10)/c = 0.161114 while the PRD fixes the rounded 0.161.
+// expectedSabineBiasPct is the predicted uniform offset between
+// pyroomacoustics and this core. It is zero: both use Sabine's constant at full
+// precision, 24·ln(10)/c = 0.161114 at c = 343 m/s (ADR 0015), so only float
+// noise remains.
 //
 // It is asserted as a prediction, not absorbed into a tolerance. A real
 // disagreement would not be identical in every band of both formulas.

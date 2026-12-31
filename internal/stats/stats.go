@@ -39,6 +39,12 @@ func sabineCoefficient(speedOfSoundMps float64) float64 {
 // maxMeanAlpha caps ᾱ so Eyring's ln(1−ᾱ) cannot reach ln(0). PRD §B2.
 const maxMeanAlpha = 0.99
 
+// positionAreaToleranceM2 is how far an explicit areaM2 may exceed the area of
+// the position rectangle it comes with. ADR 0021 lets the two differ in their
+// last digits through rounding, and no further: the modal layer weighs a patch
+// by areaM2 over the rectangle's area, so a larger excess would raise its α.
+const positionAreaToleranceM2 = 5e-4
+
 // Assignment places a material on some or all of one surface.
 type Assignment struct {
 	Surface    geom.SurfaceID `json:"surface"`
@@ -148,7 +154,21 @@ func DefaultMaterialFor(id geom.SurfaceID) (string, bool) {
 // material patches first, verify that those patches exactly tile the room, and
 // only then evaluate the formulas. An arithmetic result computed over a
 // mis-tiled room looks entirely plausible and is wrong.
+//
+// A successful Result holds only finite numbers greater than zero for the volume,
+// the areas and the reverberation times; otherwise the error is a
+// [NotComputableError].
 func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
+	// Checked before the plan is resolved: on an overflowed or underflowed room
+	// resolve drops or distorts surfaces, and whatever it then reports would
+	// blame the plan for a fault in the dimensions.
+	if err := computable("volume", g.Volume()); err != nil {
+		return Result{}, err
+	}
+	if err := computable("total area", g.TotalArea()); err != nil {
+		return Result{}, err
+	}
+
 	breakdown, err := resolve(g, plan, cat)
 	if err != nil {
 		return Result{}, err
@@ -165,6 +185,9 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 		SabineCoefficient: k,
 	}
 
+	// Whether any patch absorbs in each band, read from α itself: the sum cannot
+	// say, because a positive area times a positive α can round to zero.
+	var absorbs [len(res.AbsorptionArea)]bool
 	for _, patch := range breakdown {
 		m, ok := cat.Get(patch.MaterialID)
 		if !ok {
@@ -172,27 +195,57 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 		}
 		for _, b := range octave.Bands() {
 			res.AbsorptionArea[b] += patch.AreaM2 * m.Alpha[b]
+			absorbs[b] = absorbs[b] || m.Alpha[b] > 0
 		}
 	}
 
 	for _, b := range octave.Bands() {
 		a := res.AbsorptionArea[b]
-		if a <= 0 {
+		// Zero absorption is a property of the materials only if there are
+		// patches to carry them and none of those absorbs. resolve discards
+		// surfaces within its area tolerance, so a minute enough room is left
+		// with no patch at all.
+		if len(breakdown) > 0 && !absorbs[b] {
 			return Result{}, &NoAbsorptionError{Band: b}
+		}
+		if err := computable("absorption area at "+b.String()+" Hz", a); err != nil {
+			return Result{}, err
 		}
 
 		// Sabine: RT60 = k·V/A.
 		res.Sabine[b] = k * res.VolumeM3 / a
+		if err := computable("Sabine RT60 at "+b.String()+" Hz", res.Sabine[b]); err != nil {
+			return Result{}, err
+		}
 
 		// Eyring-Norris: RT60 = k·V / (−S·ln(1−ᾱ)).
 		abar := math.Min(a/res.TotalAreaM2, maxMeanAlpha)
 		res.MeanAlpha[b] = abar
 		res.Eyring[b] = k * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
+		if err := computable("Eyring RT60 at "+b.String()+" Hz", res.Eyring[b]); err != nil {
+			return Result{}, err
+		}
 	}
 
+	// The mids are sums, so they can overflow although every band is finite.
 	res.SabineMid = res.Sabine.Mid()
+	if err := computable("mid-band Sabine RT60", res.SabineMid); err != nil {
+		return Result{}, err
+	}
 	res.EyringMid = res.Eyring.Mid()
+	if err := computable("mid-band Eyring RT60", res.EyringMid); err != nil {
+		return Result{}, err
+	}
 	return res, nil
+}
+
+// computable returns a [NotComputableError] unless v is a finite number greater
+// than zero.
+func computable(quantity string, v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return &NotComputableError{Quantity: quantity, Value: v}
+	}
+	return nil
 }
 
 // resolve turns a plan into the list of material patches that tile the room.
@@ -237,6 +290,16 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 					Index:   i,
 					Surface: a.Surface,
 					Reason:  "areaM2 must be a non-negative finite number",
+				}
+			}
+			// Less than the rectangle is a legitimate statement; more cannot
+			// fit inside it.
+			if a.Position != nil && area > a.Position.AreaM2()+positionAreaToleranceM2 {
+				return nil, &AssignmentError{
+					Index:   i,
+					Surface: a.Surface,
+					Reason: fmt.Sprintf("areaM2 is %.4f m² but its position rectangle holds only %.4f m²",
+						area, a.Position.AreaM2()),
 				}
 			}
 		case a.Position != nil:

@@ -74,6 +74,29 @@ func (e *AssignmentError) Error() string {
 	return fmt.Sprintf("assignment %d on surface %s: %s", e.Index, e.Surface, e.Reason)
 }
 
+// NotComputableError reports a room for which some quantity of the statistical
+// result is not a finite number greater than zero.
+//
+// Every dimension can be individually finite and positive, as geometry requires,
+// while a product or quotient of them is not representable: the volume and areas
+// overflow to +Inf or underflow to 0, and the reverberation times follow them to
+// NaN, +Inf or 0. None of those is an answer, and the non-finite ones cannot even
+// be serialised. No size limit is implied: only what actually fails to compute is
+// refused.
+type NotComputableError struct {
+	// Quantity names the first figure that failed, such as "volume" or
+	// "Sabine RT60 at 125 Hz".
+	Quantity string
+	// Value is what it evaluated to. It may be NaN or infinite, so it must not
+	// be placed anywhere it would be encoded as a JSON number.
+	Value float64
+}
+
+func (e *NotComputableError) Error() string {
+	return fmt.Sprintf("the room cannot be computed: %s evaluates to %v, not a finite number greater than zero",
+		e.Quantity, e.Value)
+}
+
 // NoAbsorptionError reports a room that absorbs nothing in some band.
 //
 // Its reverberation time is infinite. Returning +Inf instead would propagate

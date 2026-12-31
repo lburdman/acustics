@@ -445,6 +445,95 @@ func TestBonelloReportsItsPerThirdOctaveCounts(t *testing.T) {
 	}
 }
 
+// The 315 Hz band spans about 280.6 to 353.6 Hz, so at the default ceiling of
+// 300 Hz only part of it is enumerated. Its count is low because of the ceiling,
+// not because of the room. In this room that band holds the only drop.
+func TestBonelloIgnoresADropInThePartialTopBand(t *testing.T) {
+	a, err := modal.Analyze(geom.Room{Lx: 3.5, Ly: 3.0, Lz: 2.5}, modal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Proportion.BonelloOK {
+		t.Errorf("Bonello failed on a band the ceiling cut short: %+v", a.Proportion.ThirdOctaveCounts)
+	}
+
+	// Only the verdict leaves the partial band out; the census still lists it.
+	want := []int{1, 2, 2, 3, 7, 12, 22, 42, 18}
+	got := a.Proportion.ThirdOctaveCounts
+	if len(got) != len(want) {
+		t.Fatalf("got %d bands, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i].Count != want[i] {
+			t.Errorf("band %.1f Hz holds %d modes, want %d", got[i].CenterHz, got[i].Count, want[i])
+		}
+	}
+}
+
+// The reference room holds 3 modes around 63 Hz and 2 around 80 Hz. Both bands
+// lie well below the ceiling, so that drop belongs to the room.
+func TestBonelloFailsOnADropBetweenCompleteBands(t *testing.T) {
+	p := analyze(t, modal.Options{}).Proportion
+	if len(p.ThirdOctaveCounts) < 2 || p.ThirdOctaveCounts[0].Count != 3 || p.ThirdOctaveCounts[1].Count != 2 {
+		t.Fatalf("want 3 then 2 modes in the two lowest bands, got %+v", p.ThirdOctaveCounts)
+	}
+	if p.BonelloOK {
+		t.Error("Bonello must fail on a drop between two complete bands")
+	}
+}
+
+// modesAt builds a mode list from bare frequencies, which is all the Bonello
+// census reads.
+func modesAt(freqs ...float64) []modal.Mode {
+	modes := make([]modal.Mode, len(freqs))
+	for i, f := range freqs {
+		modes[i] = modal.Mode{FreqHz: f}
+	}
+	return modes
+}
+
+// Two modes in the 100 Hz band and one in the 125 Hz band: the verdict depends
+// only on whether the ceiling leaves the 125 Hz band complete.
+func TestBonelloJudgesABandOnlyOnceTheCeilingReachesItsUpperEdge(t *testing.T) {
+	modes := modesAt(99, 100, 125)
+	// Written differently from the production arithmetic on purpose.
+	edge := 1000 * math.Pow(2, -3+1.0/6)
+
+	for _, c := range []struct {
+		name    string
+		ceiling float64
+		want    bool
+	}{
+		{"on the edge", edge, false},
+		{"one ulp under the edge", math.Nextafter(edge, 0), false},
+		{"clearly under the edge", edge - 0.01, true},
+	} {
+		if got := modal.CheckProportions(reference.Room(), modes, c.ceiling).BonelloOK; got != c.want {
+			t.Errorf("ceiling %s (%v Hz): BonelloOK = %v, want %v", c.name, c.ceiling, got, c.want)
+		}
+	}
+}
+
+// The ceiling comes from the caller. The highest mode, 125 Hz, sits below its
+// band's upper edge, yet the band is complete when enumeration went to 300 Hz.
+func TestBonelloDoesNotInferTheCeilingFromTheHighestMode(t *testing.T) {
+	p := modal.CheckProportions(reference.Room(), modesAt(99, 100, 125), 300)
+	if p.BonelloOK {
+		t.Error("the 125 Hz band is complete below 300 Hz, so its drop must count")
+	}
+}
+
+func TestBonelloIsFalseWhenNoCompleteBandHoldsAMode(t *testing.T) {
+	// 100 Hz is the centre of its band, so a ceiling there cuts the band short.
+	p := modal.CheckProportions(reference.Room(), modesAt(95, 99), 100)
+	if p.BonelloOK {
+		t.Error("with no complete band there is nothing to pass Bonello on")
+	}
+	if len(p.ThirdOctaveCounts) != 1 || p.ThirdOctaveCounts[0].Count != 2 {
+		t.Errorf("the partial band must still be listed with its 2 modes, got %+v", p.ThirdOctaveCounts)
+	}
+}
+
 // --- B4 goldens ------------------------------------------------------------
 
 // PRD B4: first axials at X=57.17, Y=63.52, Z=65.21 Hz (+/-0.1 Hz);

@@ -42,6 +42,7 @@ function adjacentOverlaps(modes, overlaps) {
 export function createReadings(dom, { onSelectMode }) {
   let modeKey = '';
   let rows = [];
+  let overlapLabel = null;
   let bandKey = '';
   let lastData = null;
 
@@ -52,6 +53,68 @@ export function createReadings(dom, { onSelectMode }) {
     if (lastData) renderBandTable(lastData);
   });
 
+  // The row elements are rebuilt only when the list of modes changes, so that
+  // keyboard focus survives everything else. What a row says is rewritten on
+  // every analysis: a new room often keeps the same modes in the same order.
+  function buildRows(modes) {
+    rows = [];
+    dom.modelist.replaceChildren();
+
+    modes.forEach((m, i) => {
+      const button = h('button', {
+        type: 'button', class: `mode-row is-${modeType(m)}`,
+        onclick: () => onSelectMode(i),
+        onkeydown: (e) => {
+          if (e.key === 'ArrowDown' && i + 1 < modes.length) { e.preventDefault(); onSelectMode(i + 1, true); }
+          if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); onSelectMode(i - 1, true); }
+        },
+      }, [
+        h('span', { class: 'col-gutter', 'aria-hidden': 'true' }),
+        h('span', { class: 'col-n', text: modeIndex(m) }),
+        h('span', { class: 'col-hz' }),
+        h('span', { class: 'col-type', text: modeType(m) }),
+        h('span', { class: 'col-w' }),
+        h('span', { class: 'col-df' }),
+        h('span', { class: 'col-ring' }),
+      ]);
+      dom.modelist.appendChild(h('li', {}, [button]));
+      rows.push(button);
+    });
+  }
+
+  /** The overlap brackets, the Δ% label under the worst pair, and the note. */
+  function renderOverlaps(modes, overlaps) {
+    const pairs = adjacentOverlaps(modes, overlaps);
+    const worst = pairs[0] || null;
+    const tops = new Set(pairs.map((p) => p.top));
+    const bottoms = new Set(pairs.map((p) => p.bottom));
+
+    rows.forEach((button, i) => {
+      const li = button.parentNode;
+      li.classList.toggle('is-pair-top', tops.has(i));
+      li.classList.toggle('is-pair-bottom', bottoms.has(i));
+      li.classList.toggle('is-worst', !!worst && (i === worst.top || i === worst.bottom));
+    });
+
+    if (overlapLabel) overlapLabel.remove();
+    overlapLabel = null;
+    if (worst) {
+      overlapLabel = h('li', {
+        class: 'overlap-label',
+        text: `Δ ${fixed(worst.deltaPct, 1)}% → one peak`,
+      });
+      rows[worst.bottom].parentNode.after(overlapLabel);
+    }
+
+    dom.overlapNote.hidden = pairs.length === 0;
+    if (pairs.length) {
+      dom.overlapNote.textContent =
+        `Modes within 5% of each other don't arrive as two events. They sum into one peak — `
+        + `this room's loudest problem. The core flagged ${overlaps.length} such pairs here; `
+        + `the bracket marks every one that lands on neighbouring rows.`;
+    }
+  }
+
   function renderModeList(data, selectedIndex) {
     const modes = data.modes || [];
     const damping = data.modeDamping || [];
@@ -59,69 +122,25 @@ export function createReadings(dom, { onSelectMode }) {
 
     if (key !== modeKey) {
       modeKey = key;
-      rows = [];
-      dom.modelist.replaceChildren();
-
-      const pairs = adjacentOverlaps(modes, data.overlaps);
-      const worst = pairs[0] || null;
-      const tops = new Set(pairs.map((p) => p.top));
-      const bottoms = new Set(pairs.map((p) => p.bottom));
-
-      modes.forEach((m, i) => {
-        const button = h('button', {
-          type: 'button', class: `mode-row is-${modeType(m)}`,
-          'aria-pressed': String(i === selectedIndex),
-          onclick: () => onSelectMode(i),
-          onkeydown: (e) => {
-            if (e.key === 'ArrowDown' && i + 1 < modes.length) { e.preventDefault(); onSelectMode(i + 1, true); }
-            if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); onSelectMode(i - 1, true); }
-          },
-        }, [
-          h('span', { class: 'col-gutter', 'aria-hidden': 'true' }),
-          h('span', { class: 'col-n', text: modeIndex(m) }),
-          h('span', { class: 'col-hz', text: fixed(m.freqHz, 2) }),
-          h('span', { class: 'col-type', text: modeType(m) }),
-          h('span', { class: 'col-w', text: fixed(m.energyWeight, 2) }),
-          h('span', { class: 'col-df' }),
-          h('span', { class: 'col-ring' }),
-        ]);
-        button.setAttribute('aria-label',
-          `Mode ${modeIndex(m)}, ${fixed(m.freqHz, 2)} hertz, ${modeType(m)}`);
-
-        const li = h('li', {}, [button]);
-        if (tops.has(i)) li.classList.add('is-pair-top');
-        if (bottoms.has(i)) li.classList.add('is-pair-bottom');
-        if (worst && (i === worst.top || i === worst.bottom)) li.classList.add('is-worst');
-        dom.modelist.appendChild(li);
-        rows.push(button);
-
-        if (worst && i === worst.bottom) {
-          dom.modelist.appendChild(h('li', {
-            class: 'overlap-label',
-            text: `Δ ${fixed(worst.deltaPct, 1)}% → one peak`,
-          }));
-        }
-      });
-
-      dom.overlapNote.hidden = pairs.length === 0;
-      if (pairs.length) {
-        dom.overlapNote.textContent =
-          `Modes within 5% of each other don't arrive as two events. They sum into one peak — `
-          + `this room's loudest problem. The core flagged ${data.overlaps.length} such pairs here; `
-          + `the bracket marks every one that lands on neighbouring rows.`;
-      }
+      buildRows(modes);
     }
 
-    // Δf and the ring time change with treatment while the frequencies do not,
-    // so these two columns are updated in place on every analysis.
     modes.forEach((m, i) => {
-      const d = damping[i];
       const button = rows[i];
-      if (!button || !d) return;
+      button.setAttribute('aria-pressed', String(i === selectedIndex));
+      button.setAttribute('aria-label',
+        `Mode ${modeIndex(m)}, ${fixed(m.freqHz, 2)} hertz, ${modeType(m)}`);
+      button.querySelector('.col-hz').textContent = fixed(m.freqHz, 2);
+      button.querySelector('.col-w').textContent = fixed(m.energyWeight, 2);
+
+      const d = damping[i];
+      if (!d) return;
       const dagger = d.outOfBandRange ? '†' : '';
       button.querySelector('.col-df').textContent = `${fixed(d.bandwidthHz, 2)}${dagger}`;
       button.querySelector('.col-ring').textContent = `${ms(d.tauS)}${dagger}`;
     });
+
+    renderOverlaps(modes, data.overlaps);
 
     dom.modelistEmpty.hidden = modes.length > 0;
     renderBandFootnote(data);

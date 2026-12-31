@@ -467,6 +467,77 @@ func TestOverlappingAperturesOnOneWallAreRejected(t *testing.T) {
 	}
 }
 
+// Edges are floating-point sums, so two openings that share one on paper need
+// not share it in float64: 0.1 + 0.2 is 0.30000000000000004, a few ulps past a
+// neighbour that starts at 0.3. That is still touching. A millimetre is not.
+func TestTouchingAperturesAreToleratedButRealOverlapsAreNot(t *testing.T) {
+	window := func(offsetM, sillM, widthM, heightM float64) geom.Aperture {
+		return geom.Aperture{
+			Kind: geom.WindowKind, WidthM: widthM, HeightM: heightM, OnWall: geom.WallB,
+			OffsetM: geom.Offset(offsetM), SillM: geom.Offset(sillM),
+		}
+	}
+	cases := []struct {
+		name     string
+		a, b     geom.Aperture
+		overlaps bool
+	}{
+		{
+			name: "touching side by side at 0.1+0.2 and 0.3",
+			a:    window(0.1, 0.5, 0.2, 1.0),
+			b:    window(0.3, 0.5, 0.2, 1.0),
+		},
+		{
+			name: "touching one above the other at 0.1+0.2 and 0.3",
+			a:    window(0.5, 0.1, 1.0, 0.2),
+			b:    window(0.5, 0.3, 1.0, 0.2),
+		},
+		{
+			name:     "1 mm into each other horizontally",
+			a:        window(0.1, 0.5, 0.2, 1.0),
+			b:        window(0.299, 0.5, 0.2, 1.0),
+			overlaps: true,
+		},
+		{
+			name:     "1 mm into each other vertically",
+			a:        window(0.5, 0.1, 1.0, 0.2),
+			b:        window(0.5, 0.299, 1.0, 0.2),
+			overlaps: true,
+		},
+		{
+			name:     "identical rectangles",
+			a:        window(0.1, 0.1, 0.2, 0.2),
+			b:        window(0.1, 0.1, 0.2, 0.2),
+			overlaps: true,
+		},
+	}
+	for _, c := range cases {
+		// Overlapping is symmetric, so the order the openings arrive in must not
+		// change the answer.
+		for _, order := range []struct {
+			name      string
+			apertures []geom.Aperture
+		}{
+			{"as listed", []geom.Aperture{c.a, c.b}},
+			{"reversed", []geom.Aperture{c.b, c.a}},
+		} {
+			t.Run(c.name+", "+order.name, func(t *testing.T) {
+				_, err := geom.New(referenceRoom(), order.apertures)
+				if !c.overlaps {
+					if err != nil {
+						t.Fatalf("these apertures only touch and must be accepted, got %v", err)
+					}
+					return
+				}
+				var oe *geom.ApertureOverlapError
+				if !errors.As(err, &oe) {
+					t.Fatalf("got %T (%v), want *geom.ApertureOverlapError", err, err)
+				}
+			})
+		}
+	}
+}
+
 // Position is presentation geometry. Everything the acoustic core reads off an
 // aperture has to be blind to it.
 func TestPositionChangesNoArea(t *testing.T) {

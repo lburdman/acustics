@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import sys
 import unittest
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import worker  # noqa: E402
 
 WORKER_PY = Path(__file__).parent / "worker.py"
+CONTRACT_MD = Path(__file__).parent / "CONTRACT.md"
 
 # The PRD 8 reference room.
 ROOM = {"lx": 3.0, "ly": 2.7, "lz": 2.63}
@@ -90,6 +92,16 @@ class TestEnvelope(unittest.TestCase):
         got = call({"op": "teleport", "room": ROOM})
         self.assertEqual(got["error"]["code"], "UNSUPPORTED_OP")
 
+    # Arrays and objects are unhashable, so they must not reach a set or dict
+    # lookup: that would turn a client mistake into an INTERNAL error.
+    def test_non_string_op_is_unsupported_not_internal(self):
+        for op in ([], ["analyze"], {}, {"name": "analyze"}, 42, True, None):
+            with self.subTest(op=op):
+                got = call({"op": op, "room": ROOM})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "UNSUPPORTED_OP")
+                self.assertIsNone(got["worker"]["oracle"])
+
     def test_specified_but_unimplemented_ops_say_so(self):
         for op in ("analyze", "compare", "modeField"):
             got = call({"op": op, "room": ROOM})
@@ -117,6 +129,28 @@ class TestValidation(unittest.TestCase):
     def test_non_positive_fmax_is_rejected(self):
         got = call({"op": "validate.modal", "room": ROOM, "fMaxHz": -5})
         self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+
+    # JSON integers are unbounded, floats are not: one too large to convert is a
+    # bad value from the client, not a fault in the worker.
+    def test_integer_too_large_for_a_float_is_an_invalid_room(self):
+        for axis in ("lx", "ly", "lz"):
+            for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+                with self.subTest(axis=axis, sign=name):
+                    got = call({"op": "validate.modal", "room": {**ROOM, axis: bad}})
+                    self.assertNotIn("result", got)
+                    self.assertEqual(got["error"]["code"], "INVALID_ROOM")
+                    self.assertIn(f"room.{axis}", got["error"]["message"])
+                    self.assertLess(len(got["error"]["message"]), 200)
+
+    def test_integer_too_large_for_a_float_is_an_invalid_param(self):
+        for key in ("fMaxHz", "speedOfSoundMps"):
+            for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+                with self.subTest(key=key, sign=name):
+                    got = call({"op": "validate.modal", "room": ROOM, key: bad})
+                    self.assertNotIn("result", got)
+                    self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                    self.assertIn(key, got["error"]["message"])
+                    self.assertLess(len(got["error"]["message"]), 200)
 
     def test_booleans_are_not_accepted_as_numbers(self):
         # bool is a subclass of int in Python; a room of True metres must not
@@ -211,8 +245,8 @@ class TestStatisticalOracle(unittest.TestCase):
         V = ROOM["lx"] * ROOM["ly"] * ROOM["lz"]
         S = 2 * (ROOM["lx"] * ROOM["ly"] + ROOM["lx"] * ROOM["lz"] + ROOM["ly"] * ROOM["lz"])
 
-        # The only expected difference is Sabine's constant: pyroomacoustics uses
-        # 24*ln(10)/c, the PRD fixes the rounded 0.161 -> a uniform +0.0707%.
+        # No systematic difference is expected: since ADR 0015 both sides use
+        # Sabine's constant at full precision, 24*ln(10)/c.
         #
         # Tolerance is relative, at 1e-5. Two properties of pyroomacoustics'
         # geometry set the floor, and neither is a disagreement about the
@@ -235,6 +269,28 @@ class TestStatisticalOracle(unittest.TestCase):
 
         self.assertAlmostEqual(got["expectedBiasPct"], 0.0, places=6)
 
+    # The example in CONTRACT.md is what a worker author builds against, so the
+    # bias it advertises must be the one this worker actually reports.
+    def test_contract_example_states_the_bias_the_worker_reports(self):
+        contract = CONTRACT_MD.read_text(encoding="utf-8")
+        section = re.search(r"^### `validate\.statistical`.*?(?=^##)", contract, re.M | re.S)
+        self.assertIsNotNone(section, "no validate.statistical section in CONTRACT.md")
+
+        blocks = re.findall(r"^```json\n(.*?)^```", section.group(0), re.M | re.S)
+        self.assertEqual(len(blocks), 2, "want an example request and an example response")
+        request, response = blocks
+
+        # The response elides arrays with "...", so it is not parsed as JSON. The
+        # trailing delimiter rejects a truncated number such as 0.07069...
+        stated = re.findall(
+            r'"expectedBiasPct"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(?=[,}\n])',
+            response,
+        )
+        self.assertEqual(len(stated), 1, "no single numeric expectedBiasPct in the example response")
+
+        got = call(json.loads(request))["result"]
+        self.assertAlmostEqual(float(stated[0]), got["expectedBiasPct"], places=6)
+
     def test_eyring_is_never_longer_than_sabine(self):
         got = call({"op": "validate.statistical", "room": ROOM,
                     "meanAbsorption": self.UNTREATED_ALPHA, "speedOfSoundMps": 343.0})["result"]
@@ -245,6 +301,17 @@ class TestStatisticalOracle(unittest.TestCase):
         for bad in ([0.0] * 6, [1.0] * 6, [0.1, 0.1, 0.1], [-0.1] * 6, ["x"] * 6):
             got = call({"op": "validate.statistical", "room": ROOM, "meanAbsorption": bad})
             self.assertEqual(got["error"]["code"], "INVALID_PARAM", bad)
+
+    def test_integer_too_large_for_a_float_is_rejected_by_index(self):
+        for name, bad in (("positive", 10**400), ("negative", -(10**400))):
+            with self.subTest(sign=name):
+                alpha = [0.1] * 6
+                alpha[3] = bad
+                got = call({"op": "validate.statistical", "room": ROOM, "meanAbsorption": alpha})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                self.assertIn("meanAbsorption[3]", got["error"]["message"])
+                self.assertLess(len(got["error"]["message"]), 200)
 
 
 class TestRT60Reference(unittest.TestCase):
@@ -262,6 +329,50 @@ class TestRT60Reference(unittest.TestCase):
     def test_wrong_band_count_is_rejected(self):
         got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": [0.1, 0.2, 0.3]})
         self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+
+    def test_invalid_absorption_values_are_rejected_by_index(self):
+        cases = {
+            "string": "0.1",
+            "boolean true": True,
+            "boolean false": False,
+            "null": None,
+            "array": [0.1],
+            "NaN": math.nan,
+            "Infinity": math.inf,
+            "-Infinity": -math.inf,
+            "huge integer": 10**400,
+            "huge negative integer": -(10**400),
+            "below range": -0.2,
+            "above range": 1.5,
+        }
+        for name, bad in cases.items():
+            with self.subTest(name):
+                alpha = [0.1] * 6
+                alpha[3] = bad
+                got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": alpha})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                self.assertIn("meanAbsorption[3]", got["error"]["message"])
+
+    def test_closed_interval_endpoints_are_accepted(self):
+        for value in (0, 0.0, 1, 1.0):
+            with self.subTest(value=value):
+                got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": [value] * 6})
+                self.assertNotIn("error", got)
+                self.assertEqual(len(got["result"]["rt60"]), 6)
+
+    def test_fallback_accepts_and_clamps_the_endpoints(self):
+        V = ROOM["lx"] * ROOM["ly"] * ROOM["lz"]
+        S = 2 * (ROOM["lx"] * ROOM["ly"] + ROOM["lx"] * ROOM["lz"] + ROOM["ly"] * ROOM["lz"])
+        for value, effective in ((0, 1e-6), (1, 1.0)):
+            with self.subTest(value=value):
+                req = {"room": ROOM, "meanAbsorption": [value] * 6}
+                result, oracle = worker.op_reference_rt60(req, False)
+                self.assertEqual(oracle, "independent")
+                self.assertEqual(len(result["rt60"]), 6)
+                for got in result["rt60"]:
+                    want = 0.161 * V / (effective * S)
+                    self.assertAlmostEqual(got, want, delta=1e-12 * want)
 
 
 class TestUnitLevel(unittest.TestCase):

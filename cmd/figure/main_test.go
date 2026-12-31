@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -153,5 +156,125 @@ func TestEmptyCensusIsAnError(t *testing.T) {
 	room := reference.Room()
 	if _, err := render(room, 300, modal.Analysis{}); err == nil {
 		t.Fatal("rendering an empty census should fail, but it succeeded")
+	}
+}
+
+// runFigure drives run in-process and returns its exit code and both streams.
+func runFigure(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var o, e bytes.Buffer
+	code = run(args, &o, &e)
+	return code, o.String(), e.String()
+}
+
+func TestRunStdoutWritesWellFormedSVG(t *testing.T) {
+	code, stdout, stderr := runFigure(t, "-out", "-")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr should be empty, got %q", stderr)
+	}
+	if !strings.HasPrefix(stdout, "<svg") || !strings.HasSuffix(stdout, "</svg>") {
+		t.Errorf("stdout is not a bare SVG document (%d bytes)", len(stdout))
+	}
+}
+
+func TestRunFileModeMatchesStdout(t *testing.T) {
+	_, want, _ := runFigure(t, "-out", "-")
+
+	path := filepath.Join(t.TempDir(), "fig.svg")
+	code, stdout, stderr := runFigure(t, "-out", path)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr should be empty, got %q", stderr)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("output file not written: %v", err)
+	}
+	if string(got) != want {
+		t.Error("file output differs from -out - output")
+	}
+	if !strings.HasPrefix(stdout, "wrote "+path) || !strings.Contains(stdout, "modes below 300 Hz") {
+		t.Errorf("unexpected summary line %q", stdout)
+	}
+}
+
+func TestRunCustomDimensionsChangeTheFigure(t *testing.T) {
+	_, def, _ := runFigure(t, "-out", "-")
+	code, custom, stderr := runFigure(t, "-out", "-", "-lx", "5", "-ly", "4", "-lz", "3")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if custom == def {
+		t.Error("custom room produced the same figure as the default")
+	}
+	if !strings.Contains(custom, "5.00 × 4.00 × 3.00 m") {
+		t.Error("custom dimensions are not stated in the figure")
+	}
+}
+
+func TestRunRuntimeErrorsExitOne(t *testing.T) {
+	cases := map[string][]string{
+		"invalid dimensions": {"-out", "-", "-lx", "0", "-ly", "2", "-lz", "-1"},
+		"empty census":       {"-out", "-", "-fmax", "1"},
+		"negative ceiling":   {"-out", "-", "-fmax", "-5"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runFigure(t, args...)
+			if code != 1 {
+				t.Errorf("exit %d, want 1 (stderr %q)", code, stderr)
+			}
+			if !strings.HasPrefix(stderr, "figure: ") {
+				t.Errorf("stderr %q lacks the figure: prefix", stderr)
+			}
+			if stdout != "" {
+				t.Errorf("nothing should reach stdout on failure, got %d bytes", len(stdout))
+			}
+		})
+	}
+}
+
+func TestRunUnwritablePathExitsOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "fig.svg")
+	code, _, stderr := runFigure(t, "-out", path)
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr, "figure: ") {
+		t.Errorf("stderr %q lacks the figure: prefix", stderr)
+	}
+}
+
+func TestRunUnknownFlagExitsTwo(t *testing.T) {
+	code, stdout, stderr := runFigure(t, "-bogus")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout should be empty, got %d bytes", len(stdout))
+	}
+	if !strings.Contains(stderr, "bogus") {
+		t.Errorf("stderr %q does not name the bad flag", stderr)
+	}
+}
+
+// The committed figure is the project's cover, so it must be exactly what the
+// engine draws today. A hand edit or a stale engine change fails here.
+func TestCommittedSVGMatchesEngine(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("..", "..", "docs", "modal-distribution.svg"))
+	if err != nil {
+		t.Fatalf("read committed figure: %v", err)
+	}
+	code, got, stderr := runFigure(t, "-out", "-")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if got != string(want) {
+		t.Error("docs/modal-distribution.svg is out of date with the engine; run `make figure` and commit the result")
 	}
 }

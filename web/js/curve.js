@@ -2,9 +2,10 @@
 //
 // Every input to the sum comes off the wire: the mode frequency, its energy
 // weight, and its half-power bandwidth. Δf is NOT recomputed here — the core
-// derives it as 2.2/RT60 from the Eyring value of the octave band containing
-// the mode (ADR 0017), and recomputing it client-side from Sabine would
-// silently blend the two methods.
+// derives it (for this page's requests, which send no `position`, as 2.2/RT60
+// from the Eyring value of the octave band containing the mode: ADR 0017 and
+// 0021), and recomputing it client-side from Sabine would silently blend the two
+// methods.
 //
 // Peak frequencies never move. Absorption changes bandwidthHz and tauS and
 // nothing else; the eigenfrequencies come from the dimensions and c alone. A

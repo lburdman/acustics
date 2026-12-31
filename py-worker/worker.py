@@ -6,16 +6,24 @@ format is specified in CONTRACT.md.
 
 What this worker is for
 -----------------------
-It validates **modal frequencies**, and only those. The eigenfrequencies of a
-rigid-walled rectangular room have a single closed-form answer, so an
-independent implementation either reproduces them or one of the two is wrong.
-That is a real 1:1 comparison.
+It makes two real 1:1 comparisons with the Go core:
 
-It deliberately does *not* validate reverberation time. `pyroomacoustics`
-derives RT60 from a simulated impulse response; Sabine and Eyring derive it from
-a diffuse-field assumption. Those are different models and they disagree by
-design. `reference.rt60` reports an order-of-magnitude figure and marks it as
-such; nothing gates on it. See ../docs/adr/0006-validation-strategy.md.
+* **Modal frequencies** (`validate.modal`). The eigenfrequencies of a
+  rigid-walled rectangular room have a single closed-form answer, so an
+  independent implementation either reproduces them or one of the two is wrong.
+* **Sabine and Eyring reverberation time** (`validate.statistical`).
+  `pyroomacoustics` implements the same statistical model, and since ADR 0015
+  both sides use Sabine's constant at full precision, 24*ln(10)/c, so no
+  systematic bias is expected. See
+  ../docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md and
+  ../docs/adr/0015-sabine-constant-at-full-precision.md.
+
+It deliberately does *not* validate the statistical RT60 against a simulated one.
+`pyroomacoustics` can also derive RT60 from a simulated impulse response; Sabine
+and Eyring derive it from a diffuse-field assumption. Those are different models
+and they disagree by design. `reference.rt60` reports an order-of-magnitude
+figure and marks it as such; nothing gates on it. See
+../docs/adr/0006-validation-strategy.md.
 
 Oracle selection
 ----------------
@@ -74,6 +82,19 @@ class WorkerError(Exception):
 # --- validation helpers ----------------------------------------------------
 
 
+def to_float(v: int | float) -> float:
+    """float(v), mapping an integer too large to convert to a signed infinity.
+
+    JSON integers are unbounded and float() raises OverflowError on the huge
+    ones. As an infinity they fail the caller's own finiteness check, with that
+    field's error code and without the number being formatted into the message.
+    """
+    try:
+        return float(v)
+    except OverflowError:
+        return math.inf if v > 0 else -math.inf
+
+
 def require_room(req: dict[str, Any]) -> tuple[float, float, float]:
     room = req.get("room")
     if not isinstance(room, dict):
@@ -83,7 +104,7 @@ def require_room(req: dict[str, Any]) -> tuple[float, float, float]:
         v = room.get(axis)
         if not isinstance(v, (int, float)) or isinstance(v, bool):
             raise WorkerError("INVALID_ROOM", f"room.{axis} must be a number")
-        v = float(v)
+        v = to_float(v)
         if not math.isfinite(v) or v <= 0:
             raise WorkerError("INVALID_ROOM", f"room.{axis} = {v} must be positive and finite")
         dims.append(v)
@@ -96,7 +117,7 @@ def require_positive(req: dict[str, Any], key: str, default: float | None = None
         raise WorkerError("INVALID_PARAM", f"'{key}' is required")
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         raise WorkerError("INVALID_PARAM", f"'{key}' must be a number")
-    v = float(v)
+    v = to_float(v)
     if not math.isfinite(v) or v <= 0:
         raise WorkerError("INVALID_PARAM", f"'{key}' = {v} must be positive and finite")
     return v
@@ -189,7 +210,7 @@ def require_absorption(req: dict[str, Any]) -> list[float]:
     for i, a in enumerate(alpha):
         if not isinstance(a, (int, float)) or isinstance(a, bool):
             raise WorkerError("INVALID_PARAM", f"meanAbsorption[{i}] must be a number")
-        a = float(a)
+        a = to_float(a)
         if not math.isfinite(a) or a <= 0 or a >= 1:
             raise WorkerError(
                 "INVALID_PARAM",
@@ -207,11 +228,10 @@ def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str
     diffuse-field assumption. pyroomacoustics' `rt60_theory` implements exactly
     the two formulas the Go core implements.
 
-    One systematic difference is expected and is not an error. pyroomacoustics
-    uses Sabine's constant at full precision, 24*ln(10)/c = 0.16111..., while
-    the PRD fixes the conventional rounded 0.161. That is a uniform +0.0707%
-    bias in every band of both formulas, and the caller is told the exact figure
-    rather than being left to widen a tolerance until it fits.
+    No systematic difference is expected. Since ADR 0015 both sides use Sabine's
+    constant at full precision, 24*ln(10)/c (0.16111... at c = 343 m/s), so
+    `expectedBiasPct` is 0.0. What remains is float noise: pyroomacoustics
+    stores the room volume as float32.
 
     The caller supplies the mean absorption the Go core already resolved, so the
     worker never needs the material catalog. Feeding pyroomacoustics a uniform
@@ -261,6 +281,33 @@ def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str
 # --- order-of-magnitude RT reference ---------------------------------------
 
 
+def require_reference_absorption(req: dict[str, Any]) -> list[float]:
+    """Mean absorption for reference.rt60: six numbers in the CLOSED [0, 1].
+
+    Wider than require_absorption on purpose: the RT60 helpers clamp the
+    endpoints, so 0 and 1 are usable here.
+    """
+    alpha = req.get("meanAbsorption")
+    if not isinstance(alpha, list) or len(alpha) != len(BANDS_HZ):
+        raise WorkerError(
+            "INVALID_PARAM",
+            f"'meanAbsorption' must be an array of exactly {len(BANDS_HZ)} floats",
+        )
+    out = []
+    for i, a in enumerate(alpha):
+        if not isinstance(a, (int, float)) or isinstance(a, bool):
+            raise WorkerError("INVALID_PARAM", f"meanAbsorption[{i}] must be a number")
+        # Range-check before float(): NaN and the infinities fail this
+        # comparison, and so does an integer too large to convert.
+        if not 0 <= a <= 1:
+            raise WorkerError(
+                "INVALID_PARAM",
+                f"meanAbsorption[{i}] must be finite and lie within [0, 1]",
+            )
+        out.append(float(a))
+    return out
+
+
 def op_reference_rt60(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any], str]:
     """An RT60 figure for orientation only.
 
@@ -271,13 +318,7 @@ def op_reference_rt60(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any]
     """
     lx, ly, lz = require_room(req)
     c = require_positive(req, "speedOfSoundMps", 343.0)
-
-    alpha = req.get("meanAbsorption")
-    if not isinstance(alpha, list) or len(alpha) != len(BANDS_HZ):
-        raise WorkerError(
-            "INVALID_PARAM",
-            f"'meanAbsorption' must be an array of exactly {len(BANDS_HZ)} floats",
-        )
+    alpha = require_reference_absorption(req)
 
     volume = lx * ly * lz
     surface = 2 * (lx * ly + lx * lz + ly * lz)
@@ -352,9 +393,10 @@ def _decay_time(rir, fs: int) -> float:
 def _rt60_independent(volume: float, surface: float, alpha: list[float]) -> list[float]:
     """Sabine from the supplied mean absorption.
 
-    This is the same formula the Go core uses, so it is a transcription check
-    and nothing more. It is reported under the same order-of-magnitude label so
-    that no reader mistakes it for an independent confirmation.
+    This is Sabine's formula, as in the Go core, but with the constant rounded
+    to 0.161 whatever the speed of sound, whereas the Go core uses 24*ln(10)/c
+    (ADR 0015). It is not an independent confirmation, and it is reported under
+    the same order-of-magnitude label so that no reader mistakes it for one.
     """
     out = []
     for a in alpha:
@@ -395,7 +437,8 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
     }
 
     try:
-        if op in SPECIFIED_NOT_IMPLEMENTED:
+        # A JSON array or object is unhashable: test the type before any lookup.
+        if isinstance(op, str) and op in SPECIFIED_NOT_IMPLEMENTED:
             raise WorkerError(
                 "UNSUPPORTED_OP",
                 f"operation {op!r} is specified in CONTRACT.md but not implemented by this worker",

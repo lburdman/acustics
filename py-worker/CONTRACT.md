@@ -99,9 +99,9 @@ is a protocol error, not a shorter band set (ADR 0004).
 
 ### `validate.modal` — implemented
 
-The only legitimate 1:1 comparison between this project and an external tool
-(ADR 0006). The eigenfrequencies of a rigid-walled rectangular room have a
-single closed-form answer, so any correct implementation must reproduce them.
+A legitimate 1:1 comparison (ADR 0006). The eigenfrequencies of a rigid-walled
+rectangular room have a single closed-form answer, so any correct implementation
+must reproduce them.
 
 Request:
 
@@ -161,21 +161,21 @@ Response `result`:
 
 ```json
 {
-  "sabine": [2.5108, "..."], "eyring": [2.4734, "..."],
-  "sabineMid": 2.8228, "eyringMid": 2.7855,
+  "sabine": [2.5133, "..."], "eyring": [2.4760, "..."],
+  "sabineMid": 2.8228, "eyringMid": 2.7854,
   "comparability": "exact",
   "sabineConstant": 0.16111382574885452,
-  "expectedBiasPct": 0.07069...,
+  "expectedBiasPct": 0.0,
   "note": "..."
 }
 ```
 
-**One systematic difference is expected and must not be absorbed into a
-tolerance.** `pyroomacoustics` uses Sabine's constant at full precision,
-`24·ln(10)/c = 0.161114`; the PRD fixes the conventional rounded `0.161`. That
-is a uniform **+0.0707%** bias at c = 343 m/s, reported in `expectedBiasPct` so
-the caller can subtract a predicted figure and assert on the residual rather
-than widening a band until it fits.
+**No systematic difference is expected.** Since
+[ADR 0015](../docs/adr/0015-sabine-constant-at-full-precision.md) both the Go
+core and `pyroomacoustics` use Sabine's constant at full precision,
+`24·ln(10)/c` (0.161114 at c = 343 m/s), so `expectedBiasPct` is `0.0`. A
+difference larger than the residual floor below is a disagreement to
+investigate, not something to absorb into a wider tolerance.
 
 The residual floor is ~1.09e-6 relative: `pyroomacoustics` stores room volume as
 float32 and derives wall areas from polygon vertices rather than edge products.
@@ -194,7 +194,9 @@ float32 and derives wall areas from polygon vertices rather than edge products.
 > (ADR 0006).
 
 Request adds the absorption already resolved by the Go side, so the worker never
-needs the material catalog:
+needs the material catalog. Each `meanAbsorption` value must be a number within
+[0, 1], endpoints included. Anything else (a non-number, a boolean, NaN, an
+infinity, a value out of range) is `INVALID_PARAM`:
 
 ```json
 {

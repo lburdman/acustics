@@ -141,6 +141,22 @@ func TestABadPositionIsRejectedAtTheEdge(t *testing.T) {
 	}
 }
 
+// An areaM2 the rectangle cannot hold would weigh the patch far above its
+// material's alpha in modeDamping, so both routes refuse it.
+func TestAnAreaLargerThanItsPositionIsRejectedOnBothRoutes(t *testing.T) {
+	const room = `"room": {"lx": 3.0, "ly": 2.7, "lz": 2.63}`
+	const assignment = `{"surface": "WALL_A", "materialId": "foam_100", "areaM2": 7,
+	  "position": {"offsetM": 0, "sillM": 0, "widthM": 0.01, "heightM": 0.01}}`
+	for _, tc := range []struct{ path, body string }{
+		{"/api/analyze", `{` + room + `, "assignments": [` + assignment + `]}`},
+		{"/api/compare", `{` + room + `, "scenarios": [{"name": "tiny", "assignments": [` + assignment + `]}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			assertError(t, post(t, tc.path, tc.body), http.StatusUnprocessableEntity, "INVALID_ASSIGNMENT")
+		})
+	}
+}
+
 // Omitting the field is valid and always was: the PRD reference room supplies
 // none, and its response must still take the band route.
 func TestOmittingEveryPositionKeepsTheBandRoute(t *testing.T) {

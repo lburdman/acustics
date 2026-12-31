@@ -195,8 +195,9 @@ func CatalogV1() *Set { return seedV1.clone() }
 // document applied on top: ids already present are overridden, new ids are
 // added, and unmentioned seed materials survive.
 //
-// The document must declare its own version. The pinned seed is never modified;
-// overrides live only in the returned set.
+// The document must declare its own version, and nothing but whitespace may
+// follow it. A rejected document yields a nil set. The pinned seed is never
+// modified; overrides live only in the returned set.
 func LoadJSON(r io.Reader) (*Set, error) {
 	return apply(seed.clone(), r, versionRequired)
 }
@@ -234,6 +235,17 @@ func apply(set *Set, r io.Reader, policy versionPolicy) (*Set, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
 		return nil, &ValidationError{Reason: fmt.Sprintf("decoding catalog: %v", err)}
+	}
+	// Decode stops at the end of the first value, so without this a badly
+	// concatenated file would be half applied and nobody told. dec.More is not
+	// enough: it reports false for a stray '}' or ']'.
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		reason := "only whitespace may follow the catalog document, which must be a single JSON object"
+		// A nil error means a second, well-formed value was there to decode.
+		if err != nil {
+			reason = fmt.Sprintf("%s: %v", reason, err)
+		}
+		return nil, &ValidationError{Reason: reason}
 	}
 
 	// An override that omits the version would inherit the seed's, and every

@@ -1,6 +1,7 @@
 package material_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -340,6 +341,68 @@ func TestLoadJSONRejectsInvalidDocuments(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := material.LoadJSON(strings.NewReader(c.doc)); err == nil {
 				t.Fatalf("LoadJSON accepted an invalid document (%s)", c.name)
+			}
+		})
+	}
+}
+
+// A badly concatenated override file must be refused whole. Applying its first
+// document and ignoring the rest would silently drop the other overrides.
+func TestLoadJSONRejectsContentAfterTheDocument(t *testing.T) {
+	const doc = `{"version":"site","materials":[{"id":"carpet_thin","name":"Measured",` +
+		`"alpha":[0.5,0.5,0.5,0.5,0.5,0.5],"category":"furnishing","appliesTo":"floor"}]}`
+
+	cases := []struct{ name, trailer string }{
+		{"second object", doc},
+		{"second object on a new line", "\n" + doc + "\n"},
+		{"empty object", `{}`},
+		{"null", ` null`},
+		{"garbage", ` garbage`},
+		{"stray closing brace", `}`},
+		{"stray closing bracket", `]`},
+		{"stray closing brace after newline", "\n}\n"},
+		{"comma", `,`},
+		{"truncated object", `{"version":`},
+		// Unicode whitespace that JSON does not count as whitespace.
+		{"form feed", "\f"},
+		{"no-break space", "\u00a0"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			set, err := material.LoadJSON(strings.NewReader(doc + c.trailer))
+			var verr *material.ValidationError
+			if !errors.As(err, &verr) {
+				t.Fatalf("LoadJSON error = %v, want a *ValidationError", err)
+			}
+			if want := "only whitespace may follow"; !strings.Contains(verr.Reason, want) {
+				t.Errorf("Reason = %q, want it to contain %q", verr.Reason, want)
+			}
+			if set != nil {
+				t.Error("LoadJSON returned a set alongside the rejection")
+			}
+		})
+	}
+}
+
+func TestLoadJSONAcceptsTrailingWhitespace(t *testing.T) {
+	const doc = `{"version":"site","materials":[]}`
+
+	cases := []struct{ name, trailer string }{
+		{"nothing", ""},
+		{"newline", "\n"},
+		{"CRLF", "\r\n"},
+		{"all JSON whitespace", " \t\r\n\n  "},
+		// Longer than the decoder's read buffer, so the check has to refill it.
+		{"long run", strings.Repeat("\n", 1<<16)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			set, err := material.LoadJSON(strings.NewReader(doc + c.trailer))
+			if err != nil {
+				t.Fatalf("LoadJSON: %v", err)
+			}
+			if got := set.Version(); got != "site" {
+				t.Errorf("Version() = %q, want %q", got, "site")
 			}
 		})
 	}
