@@ -121,8 +121,10 @@ type Proportion struct {
 	BoltOK    bool `json:"boltOk"`
 	BonelloOK bool `json:"bonelloOk"`
 
-	// ThirdOctaveCounts is the modal census Bonello was judged on, exposed so a
-	// caller can see *where* the distribution fails rather than only that it did.
+	// ThirdOctaveCounts is the modal census behind Bonello, exposed so a caller
+	// can see *where* the distribution fails rather than only that it did. It
+	// lists every band, but the verdict skips those reaching above the
+	// enumeration ceiling, such as a partial last one.
 	ThirdOctaveCounts []BandCount `json:"thirdOctaveCounts"`
 }
 
@@ -358,7 +360,7 @@ func Analyze(r geom.Room, opts Options) (Analysis, error) {
 		SchroederHz:         SchroederHz(opts.RTMid, r.Volume()),
 		OverlapThresholdPct: opts.threshold(),
 		Overlaps:            overlaps,
-		Proportion:          CheckProportions(r, modes),
+		Proportion:          CheckProportions(r, modes, opts.fMax()),
 	}
 	for _, m := range modes {
 		switch m.Type {

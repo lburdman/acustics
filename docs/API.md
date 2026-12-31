@@ -83,7 +83,7 @@ for one room and one treatment plan.
 | `modes` | array | `{nx, ny, nz, freqHz, type, energyWeight}`; `type` is `AXIAL`, `TANGENTIAL` or `OBLIQUE`. |
 | `modeCounts` | object | `{axial, tangential, oblique, total}`. |
 | `overlaps` | array | `{a, b, deltaPct}`: pairs of modes that are close in frequency. |
-| `proportion` | object | `{ratios, boltOk, bonelloOk, thirdOctaveCounts}`. |
+| `proportion` | object | `{ratios, boltOk, bonelloOk, thirdOctaveCounts}`. `boltOk` depends only on the room ratios, so `fMaxHz` does not affect it. `bonelloOk` considers only third-octave bands complete below `fMaxHz` (upper edge at or below it), and is `false` when no such band holds a mode. `thirdOctaveCounts` still lists every band, including a partial last one. |
 | `modeDamping` | array | Parallel to `modes`: entry *i* describes mode *i*. |
 | `surfaces` | array | `{surface, areaM2}` for each surface. |
 | `breakdown` | array | Per-surface coverage of the treatment plan. |

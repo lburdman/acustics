@@ -23,8 +23,10 @@ const (
 	boltMaxR3 = 2.59
 )
 
-// CheckProportions evaluates the room-shape criteria.
-func CheckProportions(r geom.Room, modes []Mode) Proportion {
+// CheckProportions evaluates the room-shape criteria. fMaxHz is the ceiling the
+// modes were enumerated to: Bonello needs it to tell which third-octave bands
+// are complete, and the highest mode frequency cannot stand in for it (ADR 0022).
+func CheckProportions(r geom.Room, modes []Mode, fMaxHz float64) Proportion {
 	dims := []float64{r.Lx, r.Ly, r.Lz}
 	sort.Float64s(dims)
 
@@ -40,7 +42,7 @@ func CheckProportions(r geom.Room, modes []Mode) Proportion {
 		p.Ratios[2] >= boltMinR3 && p.Ratios[2] <= boltMaxR3
 
 	p.ThirdOctaveCounts = thirdOctaveCensus(modes)
-	p.BonelloOK = bonelloOK(p.ThirdOctaveCounts)
+	p.BonelloOK = bonelloOK(completeBands(p.ThirdOctaveCounts, fMaxHz))
 	return p
 }
 
@@ -89,13 +91,30 @@ func thirdOctaveIndex(f float64) int {
 	return int(math.Round(3 * math.Log2(f/1000)))
 }
 
+// bandEdgeTolerance is the relative slack allowed when comparing a band's upper
+// edge with the ceiling, so that a ceiling set exactly on an edge is not lost to
+// rounding in the powers of two.
+const bandEdgeTolerance = 1e-9
+
+// completeBands returns the leading bands of an ascending census whose upper
+// edge is at or below fMaxHz. A band that reaches past the ceiling has only some
+// of its modes enumerated, so its count says nothing about the room.
+func completeBands(counts []BandCount, fMaxHz float64) []BandCount {
+	limit := fMaxHz * (1 + bandEdgeTolerance)
+	n := sort.Search(len(counts), func(i int) bool {
+		return counts[i].CenterHz*math.Pow(2, 1.0/6) > limit
+	})
+	return counts[:n]
+}
+
 // bonelloOK reports whether the modal count per third-octave band never
 // decreases as frequency rises.
 //
 // A drop means a band with fewer resonances than the one below it: a hole in
 // the modal distribution, heard as an uneven bass response. The criterion is
 // evaluated from the first band that actually contains a mode, since bands
-// below the room's fundamental are empty for trivial reasons.
+// below the room's fundamental are empty for trivial reasons. With no such band
+// there is nothing to judge and the verdict is false.
 func bonelloOK(counts []BandCount) bool {
 	started := false
 	prev := 0
