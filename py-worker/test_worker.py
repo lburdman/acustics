@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import sys
 import unittest
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import worker  # noqa: E402
 
 WORKER_PY = Path(__file__).parent / "worker.py"
+CONTRACT_MD = Path(__file__).parent / "CONTRACT.md"
 
 # The PRD 8 reference room.
 ROOM = {"lx": 3.0, "ly": 2.7, "lz": 2.63}
@@ -211,8 +213,8 @@ class TestStatisticalOracle(unittest.TestCase):
         V = ROOM["lx"] * ROOM["ly"] * ROOM["lz"]
         S = 2 * (ROOM["lx"] * ROOM["ly"] + ROOM["lx"] * ROOM["lz"] + ROOM["ly"] * ROOM["lz"])
 
-        # The only expected difference is Sabine's constant: pyroomacoustics uses
-        # 24*ln(10)/c, the PRD fixes the rounded 0.161 -> a uniform +0.0707%.
+        # No systematic difference is expected: since ADR 0015 both sides use
+        # Sabine's constant at full precision, 24*ln(10)/c.
         #
         # Tolerance is relative, at 1e-5. Two properties of pyroomacoustics'
         # geometry set the floor, and neither is a disagreement about the
@@ -234,6 +236,28 @@ class TestStatisticalOracle(unittest.TestCase):
             self.assertAlmostEqual(got["eyring"][i], want_eyring, delta=1e-5 * want_eyring)
 
         self.assertAlmostEqual(got["expectedBiasPct"], 0.0, places=6)
+
+    # The example in CONTRACT.md is what a worker author builds against, so the
+    # bias it advertises must be the one this worker actually reports.
+    def test_contract_example_states_the_bias_the_worker_reports(self):
+        contract = CONTRACT_MD.read_text(encoding="utf-8")
+        section = re.search(r"^### `validate\.statistical`.*?(?=^##)", contract, re.M | re.S)
+        self.assertIsNotNone(section, "no validate.statistical section in CONTRACT.md")
+
+        blocks = re.findall(r"^```json\n(.*?)^```", section.group(0), re.M | re.S)
+        self.assertEqual(len(blocks), 2, "want an example request and an example response")
+        request, response = blocks
+
+        # The response elides arrays with "...", so it is not parsed as JSON. The
+        # trailing delimiter rejects a truncated number such as 0.07069...
+        stated = re.findall(
+            r'"expectedBiasPct"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(?=[,}\n])',
+            response,
+        )
+        self.assertEqual(len(stated), 1, "no single numeric expectedBiasPct in the example response")
+
+        got = call(json.loads(request))["result"]
+        self.assertAlmostEqual(float(stated[0]), got["expectedBiasPct"], places=6)
 
     def test_eyring_is_never_longer_than_sabine(self):
         got = call({"op": "validate.statistical", "room": ROOM,

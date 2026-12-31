@@ -6,16 +6,24 @@ format is specified in CONTRACT.md.
 
 What this worker is for
 -----------------------
-It validates **modal frequencies**, and only those. The eigenfrequencies of a
-rigid-walled rectangular room have a single closed-form answer, so an
-independent implementation either reproduces them or one of the two is wrong.
-That is a real 1:1 comparison.
+It makes two real 1:1 comparisons with the Go core:
 
-It deliberately does *not* validate reverberation time. `pyroomacoustics`
-derives RT60 from a simulated impulse response; Sabine and Eyring derive it from
-a diffuse-field assumption. Those are different models and they disagree by
-design. `reference.rt60` reports an order-of-magnitude figure and marks it as
-such; nothing gates on it. See ../docs/adr/0006-validation-strategy.md.
+* **Modal frequencies** (`validate.modal`). The eigenfrequencies of a
+  rigid-walled rectangular room have a single closed-form answer, so an
+  independent implementation either reproduces them or one of the two is wrong.
+* **Sabine and Eyring reverberation time** (`validate.statistical`).
+  `pyroomacoustics` implements the same statistical model, and since ADR 0015
+  both sides use Sabine's constant at full precision, 24*ln(10)/c, so no
+  systematic bias is expected. See
+  ../docs/adr/0013-pyroomacoustics-validates-the-statistical-core.md and
+  ../docs/adr/0015-sabine-constant-at-full-precision.md.
+
+It deliberately does *not* validate the statistical RT60 against a simulated one.
+`pyroomacoustics` can also derive RT60 from a simulated impulse response; Sabine
+and Eyring derive it from a diffuse-field assumption. Those are different models
+and they disagree by design. `reference.rt60` reports an order-of-magnitude
+figure and marks it as such; nothing gates on it. See
+../docs/adr/0006-validation-strategy.md.
 
 Oracle selection
 ----------------
@@ -207,11 +215,10 @@ def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str
     diffuse-field assumption. pyroomacoustics' `rt60_theory` implements exactly
     the two formulas the Go core implements.
 
-    One systematic difference is expected and is not an error. pyroomacoustics
-    uses Sabine's constant at full precision, 24*ln(10)/c = 0.16111..., while
-    the PRD fixes the conventional rounded 0.161. That is a uniform +0.0707%
-    bias in every band of both formulas, and the caller is told the exact figure
-    rather than being left to widen a tolerance until it fits.
+    No systematic difference is expected. Since ADR 0015 both sides use Sabine's
+    constant at full precision, 24*ln(10)/c (0.16111... at c = 343 m/s), so
+    `expectedBiasPct` is 0.0. What remains is float noise: pyroomacoustics
+    stores the room volume as float32.
 
     The caller supplies the mean absorption the Go core already resolved, so the
     worker never needs the material catalog. Feeding pyroomacoustics a uniform
@@ -373,9 +380,10 @@ def _decay_time(rir, fs: int) -> float:
 def _rt60_independent(volume: float, surface: float, alpha: list[float]) -> list[float]:
     """Sabine from the supplied mean absorption.
 
-    This is the same formula the Go core uses, so it is a transcription check
-    and nothing more. It is reported under the same order-of-magnitude label so
-    that no reader mistakes it for an independent confirmation.
+    This is Sabine's formula, as in the Go core, but with the constant rounded
+    to 0.161 whatever the speed of sound, whereas the Go core uses 24*ln(10)/c
+    (ADR 0015). It is not an independent confirmation, and it is reported under
+    the same order-of-magnitude label so that no reader mistakes it for one.
     """
     out = []
     for a in alpha:
