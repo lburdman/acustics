@@ -1,5 +1,6 @@
-// A minimal fake document and window: just enough DOM for web/js/readings.js and
-// web/js/rail.js to build and update their nodes under `node --test`. Call
+// A minimal fake document and window: just enough DOM for web/js/readings.js,
+// web/js/rail.js and web/js/curve.js to build and update their nodes under
+// `node --test`. Call
 // installDom() first, then load those modules with a dynamic import(), because
 // they reach for `window` as they are imported.
 //
@@ -179,6 +180,8 @@ class Element {
 export function installDom() {
   const document = {
     createElement: (tag) => new Element(tag, document),
+    // Namespaces make no difference to anything here, so SVG nodes are the same.
+    createElementNS: (_, tag) => new Element(tag, document),
     body: null,
     activeElement: null,
   };

@@ -685,15 +685,17 @@ async function runDevFieldAssertion() {
  *
  *   ∫_S α|ψ|² dS   the midpoint-rule sum over exactly the texels drawn
  *   ∫_V |ψ|² dV    V / 2^(non-zero indices), exact for a rigid box
- *   δₙ             (c/8)·S/V, in reciprocal seconds
+ *   δₙ             (c/16)·S/V, in reciprocal seconds
  *   δₙ / Δf        against modeDamping[].bandwidthHz
  *
- * The last column is the one to watch and it is NOT expected to be 1. The core's
- * Δf is band-averaged — 2.2/RT60 from the Eyring value of the octave band (ADR
- * 0017) — so it knows the band's total absorption and nothing about where that
- * absorption sits, while this integral is position-dependent by construction.
- * What must hold is that the ratio is STEADY within a band: the core's number is
- * one number per band, so any wandering is this integrand's own error.
+ * The last column is NOT expected to be constant. The core computes damping per
+ * mode from position when an assignment carries `position` (ADR 0021), but this
+ * page sends none, so for its requests Δf is the band figure — 2.2/RT60 from the
+ * Eyring value of the octave band (ADR 0017). That knows the band's total
+ * absorption and nothing about where it sits, while this integral is
+ * position-dependent by construction, so the ratio moves with the mode's type and
+ * placement. For scale: a δ and a Δf describing the same decay stand in the
+ * ratio 3·ln(10)/2.2 ≈ π.
  */
 function runDevAbsorptionCheck() {
   const local = ['localhost', '127.0.0.1', '::1', ''].includes(location.hostname);
@@ -723,7 +725,7 @@ function runDevAbsorptionCheck() {
   if (!rows.length) return;
   const cols = Object.keys(rows[0]);
   const text = [
-    '[dev] absorption integrand self-check — δ = (c/8)·∫α|ψ|²dS / ∫|ψ|²dV',
+    '[dev] absorption integrand self-check — δ = (c/16)·∫α|ψ|²dS / ∫|ψ|²dV',
     cols.join('\t'),
     ...rows.map((r) => cols.map((c) => r[c]).join('\t')),
   ].join('\n');

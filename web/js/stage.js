@@ -429,13 +429,16 @@ function absorberTexture(surface, room, absorbers) {
 //     a(r) = α_band(r) · |ψₙ(r)|²
 //
 // This is NOT a decoration of the material picture. It is the integrand of the
-// modal damping constant,
+// modal damping constant, the rate at which the mode's pressure envelope decays
+// as e^(−δₙ·t),
 //
-//     δₙ = (c/8) · ∫_S α·|ψₙ|² dS / ∫_V |ψₙ|² dV
+//     δₙ = (c/16) · ∫_S α·|ψₙ|² dS / ∫_V |ψₙ|² dV
 //
-// so whatever is dark on these six sheets is exactly what widens that mode's
-// bandwidth, and whatever stays at the page's colour is contributing nothing to
-// it. That is the whole reason the view exists: it answers "why do bass traps go
+// as internal/damping defines it (ADR 0021): the wall admittance is β = α/8 and
+// δₙ = (c/2)·∫_S β·|ψₙ|² dS / ∫_V |ψₙ|² dV. So whatever is dark on these six
+// sheets is exactly what damps that mode, and whatever stays at the page's
+// colour is contributing nothing to it. That is the whole reason the view
+// exists: it answers "why do bass traps go
 // in corners?" by showing it rather than asserting it. A corner is an antinode of
 // EVERY mode at once — cos(nπ·0/L) = 1 and cos(nπ·L/L) = ±1 for every n — so a
 // panel in one is bright whichever mode is selected, and a panel sitting on a
@@ -573,13 +576,13 @@ export function absorptionSheet(room, mode, surface, info) {
  * because ∫₀^L cos²(nπx/L) dx is L for n = 0 and L/2 otherwise. δₙ then follows
  * from the ratio, and the caller can hold it against modeDamping[].bandwidthHz.
  *
- * The two will NOT agree yet: the core's Δf is band-averaged, derived as
- * 2.2/RT60 from the Eyring value of the octave band containing the mode (ADR
- * 0017), so it knows the band's total absorption and nothing about WHERE that
- * absorption sits. This integral does. The disagreement is the point of the
- * view, not a defect in it — what must hold is that the RATIO between the two is
- * steady across modes sharing a band, because within one band the core's number
- * is one number and this one varies only with placement.
+ * The core computes damping per mode from position when an assignment carries
+ * `position` (ADR 0021). This page sends none, so for its requests Δf is the
+ * band figure: 2.2/RT60 from the Eyring value of the octave band containing the
+ * mode (ADR 0017), which knows the band's total absorption and nothing about
+ * WHERE that absorption sits. This integral does, so the two are not expected to
+ * agree: within one band Δf is one number, while δₙ varies with the mode's type
+ * and with placement.
  */
 export function absorptionIntegral(room, mode, absorption, speedOfSoundMps) {
   if (!mode || !absorption || !absorption.surfaces) return null;
@@ -606,8 +609,9 @@ export function absorptionIntegral(room, mode, absorption, speedOfSoundMps) {
     surfaceIntegral,
     volumeIntegral,
     nonZero,
-    // δₙ = (c/8)·∫α|ψ|²dS / ∫|ψ|²dV, in reciprocal seconds.
-    deltaN: (c / 8) * (surfaceIntegral / volumeIntegral),
+    // δₙ = (c/16)·∫α|ψ|²dS / ∫|ψ|²dV, in reciprocal seconds: the pressure
+    // envelope's decay constant, half the energy's.
+    deltaN: (c / 16) * (surfaceIntegral / volumeIntegral),
   };
 }
 
@@ -2015,7 +2019,7 @@ export function createStage(canvas, options = {}) {
      * The Absorption view's own arithmetic, integrated over the six sheets and
      * held against the volume integral. Development-time only: see
      * absorptionIntegral for what the numbers mean and why they are not expected
-     * to equal the core's band-averaged bandwidth.
+     * to agree with the bandwidth the core returns for this page's requests.
      */
     absorptionCheck(speedOfSoundMps) {
       if (!state.room || !state.mode || !state.absorption) return null;
