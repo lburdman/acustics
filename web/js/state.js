@@ -148,7 +148,7 @@ export function wallWidth(room, wall) {
 /** Below this a panel is not a panel. The same floor the aperture inputs use. */
 export const MIN_PANEL_M = 0.05;
 
-/** Geometry is compared at this tolerance, as it is in geom and in freeOffset. */
+/** Geometry is compared at this tolerance, as it is in geom. */
 const EPS = 1e-9;
 
 /**
@@ -175,8 +175,8 @@ export function objectRect(o) {
 /**
  * Do two rectangles on one surface overlap? Strict on both axes, so touching
  * along an edge is not an overlap — a panel butted up against a door casing, or
- * two panels sharing a joint, are real things to draw. Identical to the test in
- * freeOffset below and to geom's own.
+ * two panels sharing a joint, are real things to draw. Identical to geom's own
+ * test.
  */
 export function rectsOverlap(a, b) {
   return a.u0 < b.u1 - EPS && b.u0 < a.u1 - EPS
@@ -930,20 +930,26 @@ export function rehostAbsorber(state, o, surface) {
 // can occupy without intersecting one already there. Touching along an edge is
 // not an overlap — a door and a sidelight sharing a jamb is a real thing to
 // draw — so the test is strict inequality on both axes, exactly as geom's is.
+//
+// Centred is preferred, then from the left, and last flush with the far edge,
+// which no grid step is guaranteed to land on. The answer is given to the
+// centimetre where that position is itself free, and exactly where rounding
+// would push it into a neighbour or off the wall.
 function freeOffset(state, wall, widthM, heightM, sillM, span) {
   const others = apertures(state).filter((a) => a.onWall === wall);
-  const centred = Math.max(0, (span - widthM) / 2);
-  const candidates = [centred];
-  for (let x = 0; x <= span - widthM + 1e-9; x += 0.01) candidates.push(x);
+  const max = span - widthM;
+  const fits = (offsetM) => offsetM >= 0 && offsetM <= max + EPS
+    && !others.some((o) => rectsOverlap(
+      objectRect({ offsetM, sillM, widthM, heightM }), objectRect(o)));
+
+  const candidates = [Math.max(0, max / 2)];
+  for (let x = 0; x <= max + EPS; x += 0.01) candidates.push(x);
+  candidates.push(max);
 
   for (const offsetM of candidates) {
-    if (offsetM < 0 || offsetM + widthM > span + 1e-9) continue;
-    const clash = others.some((o) =>
-      offsetM < o.offsetM + o.widthM - 1e-9 &&
-      o.offsetM < offsetM + widthM - 1e-9 &&
-      sillM < o.sillM + o.heightM - 1e-9 &&
-      o.sillM < sillM + heightM - 1e-9);
-    if (!clash) return Math.round(offsetM * 100) / 100;
+    if (!fits(offsetM)) continue;
+    const rounded = Math.round(offsetM * 100) / 100;
+    return fits(rounded) ? rounded : offsetM;
   }
   return null;
 }
