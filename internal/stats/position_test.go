@@ -185,6 +185,46 @@ func TestPositionsThatCannotBePlacedAreRefused(t *testing.T) {
 	}
 }
 
+// The modal layer weighs a positioned patch by alpha*areaM2/rectangle, so an
+// area larger than the rectangle it claims to occupy is an effective alpha above
+// the material's own, without bound. It is refused here.
+func TestAnAreaLargerThanThePositionsRectangleIsRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		area float64
+		r    *geom.Rect
+	}{
+		{"most of a wall on a 1 cm square", 6.5, rect(0, 0, 0.01, 0.01)},
+		{"just past the tolerance", 1.2 + 6e-4, rect(0.2, 0.3, 1.5, 0.8)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := stats.Compute(reference.Geometry(), stats.Plan{Assignments: []stats.Assignment{
+				{Surface: geom.WallA, MaterialID: "foam_50", AreaM2: stats.Area(tc.area), Position: tc.r},
+			}}, material.Catalog())
+			var ae *stats.AssignmentError
+			if !errors.As(err, &ae) {
+				t.Fatalf("got %T (%v), want *stats.AssignmentError", err, err)
+			}
+			if ae.Index != 0 || ae.Surface != geom.WallA {
+				t.Errorf("error names assignment %d on %s, want 0 on WALL_A", ae.Index, ae.Surface)
+			}
+		})
+	}
+}
+
+// ADR 0021 lets the two differ in their last digits through rounding, so an
+// area equal to the rectangle's, or a rounding step above it, is accepted.
+func TestAnAreaWithinRoundingOfThePositionsRectangleIsAccepted(t *testing.T) {
+	for _, area := range []float64{1.2, 1.2 + 5e-5, 1.2 + 4e-4} {
+		if _, err := stats.Compute(reference.Geometry(), stats.Plan{Assignments: []stats.Assignment{
+			{Surface: geom.WallA, MaterialID: "foam_50", AreaM2: stats.Area(area), Position: rect(0.2, 0.3, 1.5, 0.8)},
+		}}, material.Catalog()); err != nil {
+			t.Errorf("areaM2 = %v on a 1.2 m2 rectangle refused: %v", area, err)
+		}
+	}
+}
+
 // A rectangle flush with the far edge is the common case a caller computes as
 // span - width, so it lands a few ulps either side of the limit and must be
 // accepted. The same nanometre of slack aperture offsets carry.

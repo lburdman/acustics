@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -618,6 +619,46 @@ func TestCompareRequiresAtLeastOneScenario(t *testing.T) {
 	assertError(t, post(t, "/api/compare",
 		`{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": []}`),
 		http.StatusBadRequest, "NO_SCENARIOS")
+}
+
+// compareBodyOf is a comparison of n empty scenarios, the smallest each can be.
+func compareBodyOf(n int) string {
+	return `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [` +
+		strings.TrimSuffix(strings.Repeat("{},", n), ",") + `]}`
+}
+
+// uncallableEngine fails the test if a comparison reaches the engine.
+type uncallableEngine struct {
+	engine.CalcEngine
+	t *testing.T
+}
+
+func (e uncallableEngine) Compare(context.Context, engine.CompareRequest) (engine.CompareResponse, error) {
+	e.t.Error("the engine was called for a request that should be refused at the edge")
+	return engine.CompareResponse{}, nil
+}
+
+func TestCompareRefusesTooManyScenariosBeforeCallingTheEngine(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/compare",
+		strings.NewReader(compareBodyOf(1001)))
+	rec := httptest.NewRecorder()
+	api.NewServer(uncallableEngine{t: t}).ServeHTTP(rec, req)
+
+	assertError(t, rec, http.StatusBadRequest, "TOO_MANY_SCENARIOS")
+	got := decode[api.ErrorBody](t, rec)
+	if got.Detail["count"] != float64(1001) || got.Detail["limit"] != float64(1000) {
+		t.Errorf("detail = %v, want count 1001 and limit 1000", got.Detail)
+	}
+}
+
+func TestCompareAcceptsExactlyMaxScenarios(t *testing.T) {
+	rec := post(t, "/api/compare", compareBodyOf(1000))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body: %.300s", rec.Code, rec.Body.String())
+	}
+	if rows := len(decode[api.CompareResponse](t, rec).Rows); rows != 1000 {
+		t.Errorf("got %d rows, want 1000", rows)
+	}
 }
 
 func TestCompareReportsTheFailingScenario(t *testing.T) {

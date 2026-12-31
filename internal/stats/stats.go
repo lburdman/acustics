@@ -39,6 +39,12 @@ func sabineCoefficient(speedOfSoundMps float64) float64 {
 // maxMeanAlpha caps ᾱ so Eyring's ln(1−ᾱ) cannot reach ln(0). PRD §B2.
 const maxMeanAlpha = 0.99
 
+// positionAreaToleranceM2 is how far an explicit areaM2 may exceed the area of
+// the position rectangle it comes with. ADR 0021 lets the two differ in their
+// last digits through rounding, and no further: the modal layer weighs a patch
+// by areaM2 over the rectangle's area, so a larger excess would raise its α.
+const positionAreaToleranceM2 = 5e-4
+
 // Assignment places a material on some or all of one surface.
 type Assignment struct {
 	Surface    geom.SurfaceID `json:"surface"`
@@ -284,6 +290,16 @@ func resolve(g geom.Geometry, plan Plan, cat *material.Set) ([]SurfaceCoverage, 
 					Index:   i,
 					Surface: a.Surface,
 					Reason:  "areaM2 must be a non-negative finite number",
+				}
+			}
+			// Less than the rectangle is a legitimate statement; more cannot
+			// fit inside it.
+			if a.Position != nil && area > a.Position.AreaM2()+positionAreaToleranceM2 {
+				return nil, &AssignmentError{
+					Index:   i,
+					Surface: a.Surface,
+					Reason: fmt.Sprintf("areaM2 is %.4f m² but its position rectangle holds only %.4f m²",
+						area, a.Position.AreaM2()),
 				}
 			}
 		case a.Position != nil:

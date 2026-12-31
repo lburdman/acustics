@@ -35,6 +35,7 @@ const (
 	CodeInvalidGrid       = "INVALID_GRID"
 	CodeInvalidQuery      = "INVALID_QUERY"
 	CodeNoScenarios       = "NO_SCENARIOS"
+	CodeTooManyScenarios  = "TOO_MANY_SCENARIOS"
 	CodeInternal          = "INTERNAL"
 	CodeCancelled         = "CANCELLED"
 )

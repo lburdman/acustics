@@ -51,8 +51,8 @@ drift apart, so every route below has a heading of the exact form
 |---|---|---|---|
 | `surface` | string | yes | `FLOOR`, `CEILING`, `WALL_A`..`WALL_D`, `DOOR` or `WINDOW`. |
 | `materialId` | string | yes | An `id` from `GET /api/materials`. |
-| `areaM2` | number (m²) | no | Treated area. Omitted: the whole surface. |
-| `position` | object | no | `{offsetM, sillM, widthM, heightM}`: where the patch sits on the surface. Moves no statistical figure, only `modeDamping`. |
+| `areaM2` | number (m²) | no | Treated area. Omitted: the whole surface, or the rectangle's own area when `position` is given. With `position`, it may be smaller than `widthM` × `heightM` but may not exceed it by more than 0.0005 m² (rounding), else `INVALID_ASSIGNMENT`. |
+| `position` | object | no | `{offsetM, sillM, widthM, heightM}`: where the patch sits on the surface. Floor, ceiling and walls only; it must lie inside the surface and have positive width and height, else `INVALID_ASSIGNMENT`. Moves no statistical figure, only `modeDamping`. |
 
 ## Routes
 
@@ -134,7 +134,7 @@ Runs several named treatment plans over one room and returns a comparison table.
 |---|---|---|---|
 | `room` | Room | yes | |
 | `apertures` | Aperture[] | no | |
-| `scenarios` | Scenario[] | yes | At least one, else `NO_SCENARIOS`. |
+| `scenarios` | Scenario[] | yes | At least one, else `NO_SCENARIOS`. At most `MaxScenarios` (1000), else `TOO_MANY_SCENARIOS`. |
 
 **Scenario**: `name` (string), `assignments` (Assignment[], optional) and
 `baseMaterialId` (string, optional).
@@ -311,5 +311,6 @@ over-asks the domain (unknown material, over-covered surface) is a `422`.
 | `INVALID_GRID` | 400 | `gridW` or `gridH` is outside 2 to 1024. |
 | `INVALID_QUERY` | 400 | A query parameter is not a valid number or integer. `detail`: `parameter`. |
 | `NO_SCENARIOS` | 400 | `POST /api/compare` was sent an empty `scenarios` list. |
+| `TOO_MANY_SCENARIOS` | 400 | `POST /api/compare` was sent more than 1000 scenarios. `detail`: `count`, `limit`. |
 | `INTERNAL` | 500 | An unclassified server-side error; a bug, not a client error. |
 | `CANCELLED` | 408 | The request was cancelled, or its deadline passed, before the computation finished. |

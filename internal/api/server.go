@@ -32,6 +32,15 @@ const MaxBodyBytes = 1 << 20
 // bounds the work.
 const MaxFMaxHz = 20000.0
 
+// MaxScenarios is the most scenarios one comparison may hold. It is far beyond
+// any table a person reads, so rejecting a longer list here costs one integer
+// comparison.
+//
+// [MaxBodyBytes] does not bound this by itself. A scenario can be `{}`, so a
+// body under that limit holds hundreds of thousands of them, and each one costs
+// a computation and a response row of per-band figures and a breakdown.
+const MaxScenarios = 1000
+
 // Server routes HTTP requests to a [engine.CalcEngine].
 type Server struct {
 	engine engine.CalcEngine
@@ -141,6 +150,12 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 	if len(req.Scenarios) == 0 {
 		writeError(w, badRequest(CodeNoScenarios,
 			"at least one scenario is required; comparing nothing has no meaning", nil))
+		return
+	}
+	if n := len(req.Scenarios); n > MaxScenarios {
+		writeError(w, badRequest(CodeTooManyScenarios,
+			fmt.Sprintf("a comparison may hold at most %d scenarios, got %d", MaxScenarios, n),
+			map[string]any{"count": n, "limit": MaxScenarios}))
 		return
 	}
 
