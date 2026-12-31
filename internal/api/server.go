@@ -230,8 +230,9 @@ func (s *Server) handleModeField(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	// "plane" is the PRD's name for the cut height; absent means Lz/2.
-	if q.Has("plane") {
+	// "plane" is the PRD's name for the cut height; absent or empty means Lz/2.
+	// An explicit 0 is a real height, so the default cannot be a zero value.
+	if q.Get("plane") != "" {
 		z, err := queryFloat(q, "plane", 0)
 		if err != nil {
 			writeError(w, err)
@@ -335,21 +336,34 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return &apiError{
-				Status: http.StatusRequestEntityTooLarge, Code: CodeMalformedJSON,
-				Msg: fmt.Sprintf("request body exceeds the %d byte limit", MaxBodyBytes),
-			}
+		if tooLarge := bodyTooLarge(err); tooLarge != nil {
+			return tooLarge
 		}
 		return badRequest(CodeMalformedJSON, "request body is not valid JSON for this endpoint: "+err.Error(), nil)
 	}
 	// A second value in the stream means the client sent something other than
-	// one JSON document.
+	// one JSON document. Looking for it reads the rest of the body, so this is
+	// also where the limit can be crossed after a valid first value.
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		if tooLarge := bodyTooLarge(err); tooLarge != nil {
+			return tooLarge
+		}
 		return badRequest(CodeMalformedJSON, "request body must contain exactly one JSON object", nil)
 	}
 	return nil
+}
+
+// bodyTooLarge returns the 413 for a read that ran into MaxBodyBytes, and nil
+// for any other error, including a nil one.
+func bodyTooLarge(err error) error {
+	var maxErr *http.MaxBytesError
+	if !errors.As(err, &maxErr) {
+		return nil
+	}
+	return &apiError{
+		Status: http.StatusRequestEntityTooLarge, Code: CodeMalformedJSON,
+		Msg: fmt.Sprintf("request body exceeds the %d byte limit", MaxBodyBytes),
+	}
 }
 
 func queryFloat(q map[string][]string, name string, def float64) (float64, error) {

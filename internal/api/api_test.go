@@ -412,6 +412,56 @@ func TestOversizedBodyIsRejected(t *testing.T) {
 	}
 }
 
+// The limit can also be crossed after a complete, valid object, which the
+// decoder only discovers when it looks for trailing data. That is still a body
+// over MaxBodyBytes, so it is a 413 and not a complaint about the JSON.
+func TestBodyOverTheLimitAfterAValidObjectIs413(t *testing.T) {
+	padding := strings.Repeat(" ", api.MaxBodyBytes)
+	endpoints := []struct{ path, body string }{
+		{"/api/analyze", `{"room": {"lx": 3, "ly": 3, "lz": 3}}`},
+		{"/api/compare", `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [{"name": "untreated"}]}`},
+	}
+	for _, e := range endpoints {
+		for _, c := range []struct{ name, tail string }{
+			{"trailing whitespace", padding},
+			{"oversized second value", `"` + padding + `"`},
+		} {
+			t.Run(e.path+" "+c.name, func(t *testing.T) {
+				assertError(t, post(t, e.path, e.body+c.tail),
+					http.StatusRequestEntityTooLarge, "MALFORMED_JSON")
+			})
+		}
+	}
+}
+
+// Padding up to exactly MaxBodyBytes is within the limit.
+func TestBodyExactlyAtTheLimitIsAccepted(t *testing.T) {
+	body := `{"room": {"lx": 3, "ly": 3, "lz": 3}}`
+	body += strings.Repeat(" ", api.MaxBodyBytes-len(body))
+	if rec := post(t, "/api/analyze", body); rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Trailing data that fits within the limit is a malformed body, not a large one.
+func TestTrailingDataWithinTheLimitIsRejected(t *testing.T) {
+	endpoints := []struct{ path, body string }{
+		{"/api/analyze", `{"room": {"lx": 3, "ly": 3, "lz": 3}}`},
+		{"/api/compare", `{"room": {"lx": 3, "ly": 3, "lz": 3}, "scenarios": [{"name": "untreated"}]}`},
+	}
+	for _, e := range endpoints {
+		for _, c := range []struct{ name, tail string }{
+			{"second value", ` {}`},
+			{"garbage", ` nonsense`},
+		} {
+			t.Run(e.path+" "+c.name, func(t *testing.T) {
+				assertError(t, post(t, e.path, e.body+c.tail),
+					http.StatusBadRequest, "MALFORMED_JSON")
+			})
+		}
+	}
+}
+
 // --- GET /api/materials ----------------------------------------------------
 
 func TestMaterialsReturnsTheCatalog(t *testing.T) {
@@ -598,6 +648,30 @@ func TestModeFieldDefaultsToTheReferenceRoomHalfHeightAnd64Grid(t *testing.T) {
 	}
 }
 
+// An empty parameter takes its default, so `plane=` must cut at Lz/2 exactly as
+// an absent plane does, while an explicit 0 is still the floor.
+func TestModeFieldPlaneEmptyIsTheDefaultAndZeroIsTheFloor(t *testing.T) {
+	for _, c := range []struct {
+		name, query string
+		want        float64
+	}{
+		{"empty value", "plane=", 2.63 / 2},
+		{"no equals sign", "plane", 2.63 / 2},
+		{"explicit zero", "plane=0", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := get(t, "/api/mode-field?lx=3.0&ly=2.7&lz=2.63&nx=1&"+c.query)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d, body: %s", rec.Code, rec.Body.String())
+			}
+			got := decode[api.ModeFieldResponse](t, rec)
+			if math.Abs(got.PlaneZM-c.want) > 1e-12 {
+				t.Errorf("planeZM = %v, want %v", got.PlaneZM, c.want)
+			}
+		})
+	}
+}
+
 // The default plane is a node for odd nz. The API must say so rather than
 // return a blank grid that reads as a bug (ADR 0012).
 func TestModeFieldFlagsANodalPlane(t *testing.T) {
@@ -622,6 +696,7 @@ func TestModeFieldRejectsBadQueries(t *testing.T) {
 		{"grid too large", "lx=3&ly=3&lz=3&nx=1&gridW=100000", "INVALID_GRID", http.StatusBadRequest},
 		{"grid too small", "lx=3&ly=3&lz=3&nx=1&gridW=1", "INVALID_GRID", http.StatusBadRequest},
 		{"non-numeric", "lx=abc&ly=3&lz=3&nx=1", "INVALID_QUERY", http.StatusBadRequest},
+		{"non-numeric plane", "lx=3&ly=3&lz=3&nx=1&plane=abc", "INVALID_QUERY", http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
