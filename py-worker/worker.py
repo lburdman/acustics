@@ -261,6 +261,33 @@ def op_validate_statistical(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str
 # --- order-of-magnitude RT reference ---------------------------------------
 
 
+def require_reference_absorption(req: dict[str, Any]) -> list[float]:
+    """Mean absorption for reference.rt60: six numbers in the CLOSED [0, 1].
+
+    Wider than require_absorption on purpose: the RT60 helpers clamp the
+    endpoints, so 0 and 1 are usable here.
+    """
+    alpha = req.get("meanAbsorption")
+    if not isinstance(alpha, list) or len(alpha) != len(BANDS_HZ):
+        raise WorkerError(
+            "INVALID_PARAM",
+            f"'meanAbsorption' must be an array of exactly {len(BANDS_HZ)} floats",
+        )
+    out = []
+    for i, a in enumerate(alpha):
+        if not isinstance(a, (int, float)) or isinstance(a, bool):
+            raise WorkerError("INVALID_PARAM", f"meanAbsorption[{i}] must be a number")
+        # Range-check before float(): NaN and the infinities fail this
+        # comparison, and so does an integer too large to convert.
+        if not 0 <= a <= 1:
+            raise WorkerError(
+                "INVALID_PARAM",
+                f"meanAbsorption[{i}] must be finite and lie within [0, 1]",
+            )
+        out.append(float(a))
+    return out
+
+
 def op_reference_rt60(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any], str]:
     """An RT60 figure for orientation only.
 
@@ -271,13 +298,7 @@ def op_reference_rt60(req: dict[str, Any], pra_ok: bool) -> tuple[dict[str, Any]
     """
     lx, ly, lz = require_room(req)
     c = require_positive(req, "speedOfSoundMps", 343.0)
-
-    alpha = req.get("meanAbsorption")
-    if not isinstance(alpha, list) or len(alpha) != len(BANDS_HZ):
-        raise WorkerError(
-            "INVALID_PARAM",
-            f"'meanAbsorption' must be an array of exactly {len(BANDS_HZ)} floats",
-        )
+    alpha = require_reference_absorption(req)
 
     volume = lx * ly * lz
     surface = 2 * (lx * ly + lx * lz + ly * lz)

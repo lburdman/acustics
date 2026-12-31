@@ -194,7 +194,9 @@ float32 and derives wall areas from polygon vertices rather than edge products.
 > (ADR 0006).
 
 Request adds the absorption already resolved by the Go side, so the worker never
-needs the material catalog:
+needs the material catalog. Each `meanAbsorption` value must be a number within
+[0, 1], endpoints included. Anything else (a non-number, a boolean, NaN, an
+infinity, a value out of range) is `INVALID_PARAM`:
 
 ```json
 {

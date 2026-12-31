@@ -263,6 +263,50 @@ class TestRT60Reference(unittest.TestCase):
         got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": [0.1, 0.2, 0.3]})
         self.assertEqual(got["error"]["code"], "INVALID_PARAM")
 
+    def test_invalid_absorption_values_are_rejected_by_index(self):
+        cases = {
+            "string": "0.1",
+            "boolean true": True,
+            "boolean false": False,
+            "null": None,
+            "array": [0.1],
+            "NaN": math.nan,
+            "Infinity": math.inf,
+            "-Infinity": -math.inf,
+            "huge integer": 10**400,
+            "huge negative integer": -(10**400),
+            "below range": -0.2,
+            "above range": 1.5,
+        }
+        for name, bad in cases.items():
+            with self.subTest(name):
+                alpha = [0.1] * 6
+                alpha[3] = bad
+                got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": alpha})
+                self.assertNotIn("result", got)
+                self.assertEqual(got["error"]["code"], "INVALID_PARAM")
+                self.assertIn("meanAbsorption[3]", got["error"]["message"])
+
+    def test_closed_interval_endpoints_are_accepted(self):
+        for value in (0, 0.0, 1, 1.0):
+            with self.subTest(value=value):
+                got = call({"op": "reference.rt60", "room": ROOM, "meanAbsorption": [value] * 6})
+                self.assertNotIn("error", got)
+                self.assertEqual(len(got["result"]["rt60"]), 6)
+
+    def test_fallback_accepts_and_clamps_the_endpoints(self):
+        V = ROOM["lx"] * ROOM["ly"] * ROOM["lz"]
+        S = 2 * (ROOM["lx"] * ROOM["ly"] + ROOM["lx"] * ROOM["lz"] + ROOM["ly"] * ROOM["lz"])
+        for value, effective in ((0, 1e-6), (1, 1.0)):
+            with self.subTest(value=value):
+                req = {"room": ROOM, "meanAbsorption": [value] * 6}
+                result, oracle = worker.op_reference_rt60(req, False)
+                self.assertEqual(oracle, "independent")
+                self.assertEqual(len(result["rt60"]), 6)
+                for got in result["rt60"]:
+                    want = 0.161 * V / (effective * S)
+                    self.assertAlmostEqual(got, want, delta=1e-12 * want)
+
 
 class TestUnitLevel(unittest.TestCase):
     """A few direct calls, so a failure points at a function not a subprocess."""
