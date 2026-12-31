@@ -523,17 +523,23 @@ export function createRail(dom, { state, onChange, onStructureChange }) {
   }
 
   /**
-   * Every panel's sliders and readouts, rewritten from state — the twin of
-   * updateApertureValues, and for the same reason: the range a position may take
-   * depends on the panel's own size and on the room, so both maxima have to be
-   * recomputed whenever either changes. The width and height INPUTS are left
-   * alone while they are being typed into, exactly as an aperture's are.
+   * Every panel's inputs, sliders and readouts, rewritten from state — the twin
+   * of updateApertureValues, and for the same reason: the range a position may
+   * take depends on the panel's own size and on the room, so both maxima have to
+   * be recomputed whenever either changes. The size itself can change under the
+   * user too, when a smaller room clamps the panel, so the width and height
+   * inputs are resynced — except the focused one, which may be mid-typing and is
+   * snapped by its own onchange on commit.
    */
   function updateAbsorberValues() {
     for (const o of state.objects) {
       if (o.category !== 'phonoabsorbent') continue;
       const root = dom.surfaces.querySelector(`[data-object="${o.id}"]`);
       if (!root) continue;
+      for (const [axis, dim] of [['u', 'widthM'], ['v', 'heightM']]) {
+        const input = root.querySelector(`#abs-${o.id}-${axis}`);
+        if (input && input !== document.activeElement) input.value = o[dim].toFixed(2);
+      }
       const labels = positionLabels(o.hostSurface);
       for (const [axis, pos, text] of [['u', 'offsetM', labels.uText], ['v', 'sillM', labels.vText]]) {
         const range = root.querySelector(`#abs-${o.id}-${axis}-pos`);

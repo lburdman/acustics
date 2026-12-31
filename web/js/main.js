@@ -7,6 +7,7 @@ import { createStage, fieldAt, absorptionIntegral } from './stage.js';
 import { createCurve } from './curve.js';
 import { createRail } from './rail.js';
 import { createReadings } from './readings.js';
+import { createFirstResonanceProbe } from './probe.js';
 import {
   initialState, derivedSurfaces, analyzePayload,
   HOSTABLE_SURFACES, DEFAULT_MATERIAL, APERTURE_OPEN,
@@ -106,7 +107,7 @@ let inFlight = null;     // AbortController
 let debounceHandle = 0;
 let devAssertionDone = false;
 let devAbsorptionDone = false;
-let firstResonanceHz = null;
+const firstResonance = createFirstResonanceProbe(api.analyze);
 
 const stage = createStage(dom.canvas, {
   onError: () => {
@@ -268,6 +269,7 @@ function schedule() {
 
 async function run() {
   if (inFlight) inFlight.abort();
+  firstResonance.retarget(state.room);
   const controller = new AbortController();
   inFlight = controller;
 
@@ -531,6 +533,7 @@ function applyMode({ reframe = false } = {}) {
   });
 
   if (!mode) {
+    const firstResonanceHz = firstResonance.valueFor(state.room);
     dom.readoutMode.textContent = firstResonanceHz
       ? `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling to see this room's first resonance at ${fixed(firstResonanceHz, 2)} Hz.`
       : `No modes below ${fixed(current.fMaxHz, 0)} Hz. Raise the modal ceiling.`;
@@ -625,18 +628,10 @@ function drawDecayRuler(mode, damping) {
  * The first resonance is asked of the core rather than derived here.
  */
 async function probeFirstResonance() {
-  try {
-    const areas = derivedSurfaces(state);
-    const probe = analyzePayload(state, areas, { untreated: true });
-    probe.fMaxHz = Math.min(20000, Math.max(200, state.fMaxHz * 6));
-    const res = await api.analyze(probe);
-    if (res.modes && res.modes.length) {
-      firstResonanceHz = res.modes[0].freqHz;
-      applyMode();
-    }
-  } catch {
-    // A failed probe just leaves the shorter sentence in place.
-  }
+  const areas = derivedSurfaces(state);
+  const payload = analyzePayload(state, areas, { untreated: true });
+  payload.fMaxHz = Math.min(20000, Math.max(200, state.fMaxHz * 6));
+  if (await firstResonance.probe(payload)) applyMode();
 }
 
 /**

@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-// TestWebStateJS runs the behaviour tests of the frontend's pure model,
-// web/js/state.js, with Node's built-in runner. They live in webjs/ rather than
-// in web/ because everything under web/ is served publicly.
+// TestWebStateJS runs the behaviour tests of the frontend's modules in web/js,
+// with Node's built-in runner. Those that need a DOM use the fake one in
+// webjs/dom.mjs. They live in webjs/ rather than in web/ because everything
+// under web/ is served publicly.
 func TestWebStateJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if errors.Is(err, exec.ErrNotFound) {
