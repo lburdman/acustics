@@ -350,6 +350,21 @@ func TestAnalyzeRejectsOverlappingApertures(t *testing.T) {
 	}`), http.StatusBadRequest, "APERTURE_OVERLAP")
 }
 
+// Openings that share an edge are not overlapping, even where the shared edge is
+// a float64 sum: the first window ends at 0.1+0.2 and the second starts at 0.3.
+func TestAnalyzeAcceptsTouchingApertures(t *testing.T) {
+	rec := post(t, "/api/analyze", `{
+	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},
+	  "apertures": [
+	    {"kind": "WINDOW", "widthM": 0.2, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 0.1, "sillM": 0.5},
+	    {"kind": "WINDOW", "widthM": 0.2, "heightM": 1.0, "onWall": "WALL_B", "offsetM": 0.3, "sillM": 0.5}
+	  ]
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200. body: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAnalyzeRejectsANegativeApertureOffset(t *testing.T) {
 	assertError(t, post(t, "/api/analyze", `{
 	  "room": {"lx": 3.0, "ly": 2.7, "lz": 2.63},

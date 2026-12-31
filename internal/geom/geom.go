@@ -148,12 +148,16 @@ func (p Placement) TopM() float64 { return p.SillM + p.HeightM }
 // Overlaps reports whether p and q occupy intersecting rectangles of the same
 // wall. Two apertures that merely touch along an edge do not overlap: a door
 // and a sidelight sharing a jamb is a real thing to want to draw.
+//
+// The far edges are sums, so a shared edge may not be shared in float64 (0.1 +
+// 0.2 lands just past 0.3). An intersection no deeper than [fitEpsilonM] on
+// either axis therefore counts as touching.
 func (p Placement) Overlaps(q Placement) bool {
 	if p.OnWall != q.OnWall {
 		return false
 	}
-	return p.OffsetM < q.FarEdgeM() && q.OffsetM < p.FarEdgeM() &&
-		p.SillM < q.TopM() && q.SillM < p.TopM()
+	return p.OffsetM < q.FarEdgeM()-fitEpsilonM && q.OffsetM < p.FarEdgeM()-fitEpsilonM &&
+		p.SillM < q.TopM()-fitEpsilonM && q.SillM < p.TopM()-fitEpsilonM
 }
 
 // place resolves one aperture's optional position on a wall of the given width.
@@ -234,11 +238,11 @@ func (r Room) wallWidth(id SurfaceID) (float64, error) {
 	return 0, &SurfaceError{ID: id, Reason: "not a wall"}
 }
 
-// fitEpsilonM is the slack allowed on an aperture's position limits, in metres.
-// A nanometre is below any dimension a room is described in, so it can only
-// ever absorb floating-point noise from a limit the caller derived
-// arithmetically — the same argument internal/stats makes for its own tolerance
-// on assigned areas.
+// fitEpsilonM is the slack allowed on an aperture's position limits, and on the
+// shared edge of two neighbouring apertures, in metres. A nanometre is below any
+// dimension a room is described in, so it can only ever absorb floating-point
+// noise from a limit derived arithmetically — the same argument internal/stats
+// makes for its own tolerance on assigned areas.
 const fitEpsilonM = 1e-9
 
 // DefaultSpeedOfSound is the PRD's nominal speed of sound in m/s. It is used
