@@ -105,6 +105,10 @@ var layoutRow = regexp.MustCompile("(?m)^\\|\\s*`([^`]+)`\\s*\\|")
 // adrRange matches a range of ADR numbers such as "0007–0016".
 var adrRange = regexp.MustCompile(`\b\d{4}\s*[-–—]\s*(\d{4})\b`)
 
+// adrEntryEnd matches where a list entry stops: at a blank line, or at the next
+// unindented list item.
+var adrEntryEnd = regexp.MustCompile(`\n[ \t]*\n|\n(?:\d+\.|[-*+])[ \t]`)
+
 // layoutPaths returns the paths that have a row in the "## Layout" section.
 func layoutPaths(readme string) (map[string]bool, error) {
 	_, section, found := strings.Cut(readme, "\n## Layout\n")
@@ -119,15 +123,41 @@ func layoutPaths(readme string) (map[string]bool, error) {
 	return paths, nil
 }
 
-// adrRangeEnd returns the highest number that any stated ADR range ends at.
-func adrRangeEnd(text string) (int, error) {
+// adrEntry returns the entry of the "## How to read this repository" section
+// that links to docs/adr/. Numeric ranges anywhere else in the README, such as
+// years, say nothing about the ADRs.
+func adrEntry(readme string) (string, error) {
+	_, section, found := strings.Cut(readme, "\n## How to read this repository\n")
+	if !found {
+		return "", errors.New(`no "## How to read this repository" section found`)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	before, after, found := strings.Cut(section, "](docs/adr/)")
+	if !found {
+		return "", errors.New(`no link to docs/adr/ in "## How to read this repository"`)
+	}
+	// The entry starts on the line that holds the link.
+	entry := before[strings.LastIndex(before, "\n")+1:] + after
+	if loc := adrEntryEnd.FindStringIndex(entry); loc != nil {
+		entry = entry[:loc[0]]
+	}
+	return entry, nil
+}
+
+// adrRangeEnd returns the highest number that any ADR range stated in the
+// README's ADR entry ends at.
+func adrRangeEnd(readme string) (int, error) {
+	entry, err := adrEntry(readme)
+	if err != nil {
+		return 0, err
+	}
 	end := 0
-	for _, m := range adrRange.FindAllStringSubmatch(text, -1) {
+	for _, m := range adrRange.FindAllStringSubmatch(entry, -1) {
 		n, _ := strconv.Atoi(m[1])
 		end = max(end, n)
 	}
 	if end == 0 {
-		return 0, errors.New(`no ADR range such as "0001–0006" found; has its wording changed?`)
+		return 0, errors.New(`no ADR range such as "0001–0006" found in the docs/adr/ entry; has its wording changed?`)
 	}
 	return end, nil
 }
@@ -148,15 +178,32 @@ func TestLayoutPaths(t *testing.T) {
 }
 
 func TestADRRangeEnd(t *testing.T) {
+	const (
+		heading = "Intro\n\n## How to read this repository\n\n"
+		link    = "3. **[`docs/adr/`](docs/adr/)** — "
+	)
+	// surrounded places the ADR entry among ranges that are not about it:
+	// before the section, beside the entry inside it, and after it.
+	surrounded := func(entry string) string {
+		return "Built 2024–2026, ADRs 0001–0022.\n" + heading +
+			"2. Notes from 2024–2026.\n" + link + entry +
+			"\n4. Notes from 2024–2026.\n\nMeasured 0001–0022 in 2024–2026.\n" +
+			"\n## Testing\n\nSee 0001–0022 and 2024–2026.\n"
+	}
 	cases := []struct {
 		name, text string
 		want       int
 		wantErr    bool
 	}{
-		{"highest of several", "ADRs 0001–0006 came first; 0007–0022 followed", 22, false},
-		{"hyphen across a line break", "ADRs 0007-\n0016", 16, false},
-		{"a link is not a range", "[0002](docs/adr/0002-two-regime-architecture.md)", 0, true},
-		{"no range", "nothing here", 0, true},
+		{"highest of several", heading + link + "ADRs 0001–0006 came first; 0007–0022 followed", 22, false},
+		{"hyphen across a line break", heading + link + "ADRs 0007-\n   0016", 16, false},
+		{"stale entry despite a current range elsewhere", surrounded("ADRs 0001–0006, then\n   0007–0016."), 16, false},
+		{"current entry despite larger ranges elsewhere", surrounded("ADRs 0001–0006, then\n   0007–0022."), 22, false},
+		{"a link is not a range", heading + link + "[0002](docs/adr/0002-two-regime-architecture.md)", 0, true},
+		{"no range in the entry", surrounded("decision records."), 0, true},
+		{"no link to docs/adr", heading + "ADRs 0001–0022", 0, true},
+		{"link only in another section", heading + "nothing\n\n## Layout\n\n" + link + "0001–0022", 0, true},
+		{"no section", link + "0001–0022", 0, true},
 	}
 	for _, c := range cases {
 		got, err := adrRangeEnd(c.text)
