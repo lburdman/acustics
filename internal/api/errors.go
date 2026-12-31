@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 
 	"github.com/mburdman/acustics/internal/compare"
@@ -89,6 +91,17 @@ func classify(err error) *apiError {
 		return &apiError{
 			Status: http.StatusBadRequest, Code: CodeInvalidDimension, Msg: de.Error(),
 			Detail: map[string]any{"axis": de.Axis, "value": de.Value},
+		}
+	}
+
+	// The same fault found one step later: dimensions that are each legal but
+	// whose products are not representable. No single axis is to blame, and the
+	// failing value may not be encodable, so the detail names the quantity only.
+	var nce *stats.NotComputableError
+	if errors.As(err, &nce) {
+		return &apiError{
+			Status: http.StatusBadRequest, Code: CodeInvalidDimension, Msg: nce.Error(),
+			Detail: map[string]any{"quantity": nce.Quantity},
 		}
 	}
 
@@ -233,10 +246,23 @@ func classify(err error) *apiError {
 }
 
 // writeJSON serialises v with the given status.
+//
+// The body is encoded before anything is sent, so a value that cannot be
+// represented in JSON becomes a 500 rather than the requested status followed by
+// nothing.
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(v); err != nil {
+		slog.Error("encoding response body", "error", err)
+		status = http.StatusInternalServerError
+		body.Reset()
+		// Two constant strings: this encoding cannot fail.
+		_ = json.NewEncoder(&body).Encode(ErrorBody{Code: CodeInternal, Message: "internal error"})
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	if _, err := w.Write(body.Bytes()); err != nil {
 		// The status line is already sent, so this can only be logged.
 		slog.Error("writing response body", "error", err)
 	}
@@ -248,7 +274,21 @@ func writeError(w http.ResponseWriter, err error) {
 	if e.Status >= 500 {
 		slog.Error("unclassified error reached the API boundary", "error", err)
 	}
-	writeJSON(w, e.Status, ErrorBody{Code: e.Code, Message: e.Msg, Detail: e.Detail})
+	writeJSON(w, e.Status, ErrorBody{Code: e.Code, Message: e.Msg, Detail: finiteDetail(e.Detail)})
+}
+
+// finiteDetail removes the numbers JSON cannot represent from an error's detail.
+//
+// Several errors echo the offending figure, which for an extreme request can be
+// NaN or infinite; left in place it would cost the client the whole error body.
+// The message still states it, as text.
+func finiteDetail(detail map[string]any) map[string]any {
+	for k, v := range detail {
+		if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
+			delete(detail, k)
+		}
+	}
+	return detail
 }
 
 func quote(s string) string { return "\"" + s + "\"" }

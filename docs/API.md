@@ -32,7 +32,7 @@ drift apart, so every route below has a heading of the exact form
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `lx`, `ly`, `lz` | number (m) | yes | Must be positive and finite, else `INVALID_DIMENSION`. |
+| `lx`, `ly`, `lz` | number (m) | yes | Must be positive and finite, and give a computable room, else `INVALID_DIMENSION`. |
 | `temperatureC` | number (°C) | no | Omitted: speed of sound is the fixed 343.0 m/s. |
 
 **Aperture** (`apertures[]`)
@@ -284,7 +284,8 @@ Every error from a handler has the same envelope:
 ```
 
 `detail` is optional and carries machine-usable context. Clients should switch
-on `code`, never on `message`. Besides the codes below, the mux itself produces
+on `code`, never on `message`. A `detail` number that would be NaN or infinite,
+which JSON cannot represent, is left out. Besides the codes below, the mux itself produces
 the plain-text `404` and `405` described in the overview.
 
 As a rule, a structurally wrong request (bad dimension, aperture that cannot fit,
@@ -294,7 +295,7 @@ over-asks the domain (unknown material, over-covered surface) is a `422`.
 | Code | HTTP status | Meaning |
 |---|---|---|
 | `MALFORMED_JSON` | 400 (413 if the body exceeds 1 MiB) | The body is not valid JSON for the endpoint: syntax error, wrong type, unknown field, or more than one JSON value. |
-| `INVALID_DIMENSION` | 400 | A room dimension is not positive and finite. `detail`: `axis`, `value`. |
+| `INVALID_DIMENSION` | 400 | A room dimension is not positive and finite, or the temperature is not finite and above absolute zero (`detail`: `axis`, `value`). Also, on `POST /api/analyze` and `POST /api/compare`, dimensions that are individually valid but give a volume, area, absorption area or RT60 that is not a finite number greater than zero, such as `lx` = `ly` = `1e200` (`detail`: `quantity`). |
 | `INVALID_APERTURE` | 400 | An aperture is otherwise invalid (for example an unknown kind or non-positive size). `detail`: `index`. |
 | `APERTURE_EXCEEDS_WALL` | 400 | An aperture cannot fit its wall, by total area or by a single dimension or position. |
 | `APERTURE_OVERLAP` | 400 | Two apertures occupy intersecting rectangles of the same wall. `detail`: `indexA`, `indexB`, `wall`. |

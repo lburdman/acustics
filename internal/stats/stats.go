@@ -148,7 +148,21 @@ func DefaultMaterialFor(id geom.SurfaceID) (string, bool) {
 // material patches first, verify that those patches exactly tile the room, and
 // only then evaluate the formulas. An arithmetic result computed over a
 // mis-tiled room looks entirely plausible and is wrong.
+//
+// A successful Result holds only finite numbers greater than zero for the volume,
+// the areas and the reverberation times; otherwise the error is a
+// [NotComputableError].
 func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
+	// Checked before the plan is resolved: on an overflowed or underflowed room
+	// resolve drops or distorts surfaces, and whatever it then reports would
+	// blame the plan for a fault in the dimensions.
+	if err := computable("volume", g.Volume()); err != nil {
+		return Result{}, err
+	}
+	if err := computable("total area", g.TotalArea()); err != nil {
+		return Result{}, err
+	}
+
 	breakdown, err := resolve(g, plan, cat)
 	if err != nil {
 		return Result{}, err
@@ -177,22 +191,50 @@ func Compute(g geom.Geometry, plan Plan, cat *material.Set) (Result, error) {
 
 	for _, b := range octave.Bands() {
 		a := res.AbsorptionArea[b]
-		if a <= 0 {
+		// Zero absorption is a property of the materials only if there are
+		// patches to carry them. resolve discards surfaces within its area
+		// tolerance, so a minute enough room is left with none at all.
+		if a <= 0 && len(breakdown) > 0 {
 			return Result{}, &NoAbsorptionError{Band: b}
+		}
+		if err := computable("absorption area at "+b.String()+" Hz", a); err != nil {
+			return Result{}, err
 		}
 
 		// Sabine: RT60 = k·V/A.
 		res.Sabine[b] = k * res.VolumeM3 / a
+		if err := computable("Sabine RT60 at "+b.String()+" Hz", res.Sabine[b]); err != nil {
+			return Result{}, err
+		}
 
 		// Eyring-Norris: RT60 = k·V / (−S·ln(1−ᾱ)).
 		abar := math.Min(a/res.TotalAreaM2, maxMeanAlpha)
 		res.MeanAlpha[b] = abar
 		res.Eyring[b] = k * res.VolumeM3 / (-res.TotalAreaM2 * math.Log(1-abar))
+		if err := computable("Eyring RT60 at "+b.String()+" Hz", res.Eyring[b]); err != nil {
+			return Result{}, err
+		}
 	}
 
+	// The mids are sums, so they can overflow although every band is finite.
 	res.SabineMid = res.Sabine.Mid()
+	if err := computable("mid-band Sabine RT60", res.SabineMid); err != nil {
+		return Result{}, err
+	}
 	res.EyringMid = res.Eyring.Mid()
+	if err := computable("mid-band Eyring RT60", res.EyringMid); err != nil {
+		return Result{}, err
+	}
 	return res, nil
+}
+
+// computable returns a [NotComputableError] unless v is a finite number greater
+// than zero.
+func computable(quantity string, v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return &NotComputableError{Quantity: quantity, Value: v}
+	}
+	return nil
 }
 
 // resolve turns a plan into the list of material patches that tile the room.

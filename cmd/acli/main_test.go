@@ -569,6 +569,21 @@ func TestMainInvalidDimensionsExitOne(t *testing.T) {
 	}
 }
 
+// Finite dimensions whose volume is not representable used to print NaN
+// reverberation times and exit 0.
+func TestMainRoomThatCannotBeComputedExitsOne(t *testing.T) {
+	code, stdout, stderr := invoke("-json", "-lx", "1e200", "-ly", "1e200", "-lz", "1")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if !strings.HasPrefix(stderr, "acli: ") || !strings.Contains(stderr, "cannot be computed") {
+		t.Errorf("stderr = %q, want an acli: error saying the room cannot be computed", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("unexpected stdout: %q", stdout)
+	}
+}
+
 func TestMainFlagErrorsExitTwoWithUsageOnStderr(t *testing.T) {
 	for _, args := range [][]string{
 		{"-bogus"},
