@@ -630,6 +630,20 @@ func TestModeFieldRejectsBadQueries(t *testing.T) {
 	}
 }
 
+// Valid dimensions extreme enough to overflow float64 used to answer 200 with an
+// empty body, because the response could not be encoded after the status line
+// had been sent.
+func TestModeFieldRejectsAResultThatIsNotFinite(t *testing.T) {
+	for _, c := range []struct{ name, query string }{
+		{"infinite frequency", "lx=1e-300&nx=1"},
+		{"NaN samples", "lx=1e308&nx=1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assertError(t, get(t, "/api/mode-field?"+c.query), http.StatusBadRequest, "INVALID_MODE")
+		})
+	}
+}
+
 // --- health ----------------------------------------------------------------
 
 func TestHealthz(t *testing.T) {

@@ -163,6 +163,38 @@ func TestFieldRejectsAnInvalidRoom(t *testing.T) {
 	}
 }
 
+// A room can be valid (positive, finite dimensions) and still push the frequency
+// or the sampling arithmetic past the float64 range. Such a field has no JSON
+// encoding, so it must be an error rather than a result carrying Inf or NaN.
+func TestFieldRejectsAResultThatIsNotFinite(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		room geom.Room
+		req  modal.FieldRequest
+	}{
+		// The frequency overflows to +Inf.
+		{"tiny Lx", geom.Room{Lx: 1e-300, Ly: 2.7, Lz: 2.63}, modal.FieldRequest{NX: 1}},
+		{"tiny Ly", geom.Room{Lx: 3, Ly: 1e-300, Lz: 2.63}, modal.FieldRequest{NY: 1}},
+		{"tiny Lz", geom.Room{Lx: 3, Ly: 2.7, Lz: 1e-300}, modal.FieldRequest{NZ: 1}},
+		// A sample coordinate or phase overflows, so its cosine is NaN.
+		{"huge Lx", geom.Room{Lx: 1e308, Ly: 2.7, Lz: 2.63}, modal.FieldRequest{NX: 1}},
+		{"huge Ly", geom.Room{Lx: 3, Ly: 1e308, Lz: 2.63}, modal.FieldRequest{NY: 1}},
+		{"huge Lz", geom.Room{Lx: 3, Ly: 2.7, Lz: 1e308}, modal.FieldRequest{NZ: 2}},
+		{"huge Lx, mode along another axis", geom.Room{Lx: 1e308, Ly: 2.7, Lz: 2.63}, modal.FieldRequest{NY: 1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := modal.PressureField(c.room, c.req)
+			var fe *modal.FieldError
+			if !errors.As(err, &fe) {
+				t.Fatalf("got %T (%v), want *modal.FieldError", err, err)
+			}
+			if fe.Reason == "" {
+				t.Error("FieldError has no reason")
+			}
+		})
+	}
+}
+
 // --- B5 goldens ------------------------------------------------------------
 
 // PRD B5: the axial mode (1,0,0) has exactly one node at x = Lx/2 (a sign

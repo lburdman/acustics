@@ -82,6 +82,9 @@ const nodalEpsilon = 1e-12
 // The result is a product of three cosines, so it already lies in [−1, 1] and
 // is returned unscaled. It is deliberately NOT stretched to fill the range; see
 // ADR 0012 and [Field.OnNodalPlane].
+//
+// Every number in a returned Field is finite. A request whose result would not
+// be is rejected with a [*FieldError].
 func PressureField(r geom.Room, req FieldRequest) (Field, error) {
 	if err := r.Validate(); err != nil {
 		return Field{}, err
@@ -147,9 +150,24 @@ func PressureField(r geom.Room, req FieldRequest) (Field, error) {
 		f.Values[yi] = row
 	}
 
+	// Positive, finite dimensions can still be extreme enough to overflow: the
+	// frequency to +Inf, or a sample coordinate or phase to +Inf and its cosine
+	// to NaN. A NaN sample carries through math.Min and math.Max, so the two
+	// extremes stand for every entry of Values.
+	if !finite(f.FreqHz) || !finite(f.MinValue) || !finite(f.MaxValue) {
+		return Field{}, &FieldError{
+			Reason: fmt.Sprintf("result is not finite for room %v x %v x %v and mode (%d,%d,%d): "+
+				"the dimensions or mode indices are too extreme to compute",
+				r.Lx, r.Ly, r.Lz, req.NX, req.NY, req.NZ),
+		}
+	}
+
 	f.OnNodalPlane = math.Abs(f.MinValue) < nodalEpsilon && math.Abs(f.MaxValue) < nodalEpsilon
 	return f, nil
 }
+
+// finite reports whether v is neither NaN nor an infinity.
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func resolveGrid(n int, field string) (int, error) {
 	if n == 0 {

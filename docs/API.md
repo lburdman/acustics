@@ -223,7 +223,9 @@ as a grid for a heatmap. All inputs are query parameters.
 
 A parameter that is absent or empty takes its default. A value that does not
 parse as a number or integer is `INVALID_QUERY`; non-positive room dimensions are
-`INVALID_DIMENSION`.
+`INVALID_DIMENSION`. Dimensions or mode indices so extreme that the result would
+not be finite (for example `lx=1e-300` with `nx=1`, or `lx=1e308`) are
+`INVALID_MODE`.
 
 **Response body** (`200`)
 
@@ -303,7 +305,7 @@ over-asks the domain (unknown material, over-covered surface) is a `422`.
 | `NO_ABSORPTION` | 422 | The room has no absorption at all, so RT60 is undefined. |
 | `INVALID_FMAX` | 400 | `fMaxHz` is not positive and finite, exceeds 20000 Hz, or is otherwise rejected by the modal analysis. |
 | `ANALYSIS_TOO_LARGE` | 422 | The room and `fMaxHz` together enumerate more modes than the limit (10000). `detail`: `enumerated`, `count`, `limit`. |
-| `INVALID_MODE` | 400 | Mode indices are negative, all zero, or otherwise not a valid mode. |
+| `INVALID_MODE` | 400 | Mode indices are negative, all zero, or otherwise not a valid mode, or the mode field would contain a non-finite number. |
 | `INVALID_PLANE` | 400 | `plane` is outside `[0, lz]`. `detail`: `plane`, `lz`. |
 | `INVALID_GRID` | 400 | `gridW` or `gridH` is outside 2 to 1024. |
 | `INVALID_QUERY` | 400 | A query parameter is not a valid number or integer. `detail`: `parameter`. |
